@@ -5947,7 +5947,7 @@ class SessionRepositoryTest {
         var deleting: Job? = null
         mockDao.stub {
             onBlocking { tombstoneAndDelete(any(), any()) }
-                .doSuspendableAnswer { goneFromHistory += it.getArgument<Long>(0) }
+                .doSuspendableAnswer { goneFromHistory += it.getArgument<List<Long>>(0) }
             onBlocking { getAiEligibleIdsIn(any()) }.doSuspendableAnswer { asked ->
                 // The answer is settled here, while the rows are still there — a query cannot see
                 // a delete that has not happened yet, and pretending otherwise would be the test
@@ -6383,7 +6383,7 @@ class SessionRepositoryTest {
         var deleting: Job? = null
         mockDao.stub {
             onBlocking { tombstoneAndDelete(any(), any()) }
-                .doSuspendableAnswer { goneFromHistory += it.getArgument<Long>(0) }
+                .doSuspendableAnswer { goneFromHistory += it.getArgument<List<Long>>(0) }
             onBlocking { getAiEligibleIdsIn(any()) }.doSuspendableAnswer { asked ->
                 // The answer is settled here, while the rows are still there — a query cannot see
                 // a delete that has not happened yet, and pretending otherwise would be the test
@@ -6695,7 +6695,7 @@ class SessionRepositoryTest {
         var deleting: Job? = null
         mockDao.stub {
             onBlocking { tombstoneAndDelete(any(), any()) }
-                .doSuspendableAnswer { goneFromHistory += it.getArgument<Long>(0) }
+                .doSuspendableAnswer { goneFromHistory += it.getArgument<List<Long>>(0) }
             onBlocking { getAiEligibleIdsIn(any()) }.doSuspendableAnswer { asked ->
                 val answer = asked.getArgument<List<Long>>(0).filterNot { it in goneFromHistory }
                 if (deleting == null) {

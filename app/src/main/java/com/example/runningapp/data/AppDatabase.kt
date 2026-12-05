@@ -35,6 +35,14 @@ const val DELETE_RUN_THAT_RECORDED_NOTHING = """
 """
 
 /**
+ * The `SET` fragment every write to an outward-facing Run field carries (#562): the Run's
+ * `lastChanged` moves to now, and strictly past its old value even when two writes land inside one
+ * second, so a changed Run never keeps the stamp of the content it had before.
+ */
+const val ADVANCE_LAST_CHANGED =
+    "lastChanged = MAX(lastChanged + 1, CAST(strftime('%s','now') AS INTEGER) * 1000)"
+
+/**
  * The one statement that settles a Run's row, and the whole of the rule that only one settler may
  * (#315, #382).
  *
@@ -99,7 +107,8 @@ const val SETTLE_RUN_ROW_IF_UNSETTLED = """
         isRunWalkMode = :isRunWalkMode,
         startLatitude = :startLatitude,
         startLongitude = :startLongitude,
-        stageSettled = :stageSettled
+        stageSettled = :stageSettled,
+        $ADVANCE_LAST_CHANGED
     WHERE id = :sessionId AND endTime = 0
 """
 
@@ -1390,10 +1399,10 @@ interface SessionDao {
      * nowhere. Zero is how a distance is withdrawn, which is the same zero a Run nobody stated one
      * for has carried all along.
      */
-    @Query("UPDATE sessions SET distanceKm = :distanceKm, avgPaceMinPerKm = :avgPaceMinPerKm WHERE id = :sessionId")
+    @Query("UPDATE sessions SET distanceKm = :distanceKm, avgPaceMinPerKm = :avgPaceMinPerKm, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun setStatedDistance(sessionId: Long, distanceKm: Double, avgPaceMinPerKm: Double)
 
-    @Query("UPDATE sessions SET perceivedEffort = :effort, sessionNote = :note WHERE id = :sessionId")
+    @Query("UPDATE sessions SET perceivedEffort = :effort, sessionNote = :note, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun updateFeelFeedback(sessionId: Long, effort: Int?, note: String?)
 
     /**
