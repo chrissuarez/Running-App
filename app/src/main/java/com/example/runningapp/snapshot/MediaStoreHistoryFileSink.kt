@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 class MediaStoreHistoryFileSink(context: Context) : HistoryFileSink {
     private val resolver = context.applicationContext.contentResolver
 
-    override suspend fun save(fileName: String, contents: ByteArray): Unit = withContext(Dispatchers.IO) {
+    override suspend fun save(fileName: String, contents: ByteArray): String = withContext(Dispatchers.IO) {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, fileName)
             put(MediaStore.Downloads.MIME_TYPE, "application/json")
@@ -28,6 +28,10 @@ class MediaStoreHistoryFileSink(context: Context) : HistoryFileSink {
             stream.use { it.write(contents) }
             val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
             resolver.update(uri, done, null, null)
+            // MediaStore numbers a name that is already taken; report the one the file really has.
+            resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } ?: fileName
         } catch (e: Throwable) {
             runCatching { resolver.delete(uri, null, null) }
             throw e
