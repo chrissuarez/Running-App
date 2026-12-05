@@ -768,7 +768,7 @@ data class SnapshotRunProjection(
     val effortScore: Int?,
     val isWalk: Boolean = false,
     val ranAtUtcOffsetSeconds: Int? = null,
-    val durationSeconds: Long = 0,
+    val durationSeconds: Long,
 )
 
 /**
