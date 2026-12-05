@@ -38,6 +38,11 @@ const val DELETE_RUN_THAT_RECORDED_NOTHING = """
  * The `SET` fragment every write to an outward-facing Run field carries (#562): the Run's
  * `lastChanged` moves to now, and strictly past its old value even when two writes land inside one
  * second, so a changed Run never keeps the stamp of the content it had before.
+ *
+ * The rule, stated once: any `UPDATE sessions` that writes a column the archive carries (settled
+ * totals, feel, note, distance, Walk mark, weather, moving time, zone seconds, Effort Score, bands)
+ * includes this. Bookkeeping flags (`stageSettled`, `recordsScored`, `segmentsTimed`,
+ * `ranAlongRouteId`) are not archived and do not.
  */
 const val ADVANCE_LAST_CHANGED =
     "lastChanged = MAX(lastChanged + 1, CAST(strftime('%s','now') AS INTEGER) * 1000)"
@@ -1240,7 +1245,7 @@ interface SessionDao {
     @Query("SELECT id FROM sessions WHERE movingTimeSeconds IS NULL AND endTime > 0 AND runMode = 'outdoor' ORDER BY startTime DESC")
     suspend fun getSessionIdsMissingMovingTime(): List<Long>
 
-    @Query("UPDATE sessions SET movingTimeSeconds = :movingTimeSeconds, avgPaceMinPerKm = :avgPaceMinPerKm WHERE id = :sessionId")
+    @Query("UPDATE sessions SET movingTimeSeconds = :movingTimeSeconds, avgPaceMinPerKm = :avgPaceMinPerKm, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun setMovingTime(sessionId: Long, movingTimeSeconds: Long, avgPaceMinPerKm: Double)
 
     /**
@@ -1429,7 +1434,8 @@ interface SessionDao {
             weatherFeelsLikeC = :feelsLikeC,
             weatherHumidityPercent = :humidityPercent,
             weatherWindSpeedKmh = :windSpeedKmh,
-            weatherConditionCode = :conditionCode
+            weatherConditionCode = :conditionCode,
+            $ADVANCE_LAST_CHANGED
         WHERE id = :sessionId
         """
     )
@@ -1628,7 +1634,8 @@ interface SessionDao {
             zone5Seconds = :zone5,
             effortScore = CASE WHEN effortScore IS NULL THEN NULL ELSE :effortScore END,
             bandedOnMaxHr = :bandedOnMaxHr,
-            bandedOnRestingHr = :bandedOnRestingHr
+            bandedOnRestingHr = :bandedOnRestingHr,
+            $ADVANCE_LAST_CHANGED
         WHERE id = :sessionId
         """
     )
@@ -1668,7 +1675,7 @@ interface SessionDao {
      * Unconditional, unlike [updateZoneSecondsAndEffort], which moves a Score only where one already
      * exists: this is the one place a Score is written where there was none.
      */
-    @Query("UPDATE sessions SET effortScore = :effortScore WHERE id = :sessionId")
+    @Query("UPDATE sessions SET effortScore = :effortScore, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun setEffortScore(sessionId: Long, effortScore: Int)
 
     /**
