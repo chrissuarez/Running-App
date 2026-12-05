@@ -63,7 +63,8 @@ class SettleRunRowQueryTest {
                 isWalk INTEGER NOT NULL DEFAULT 0,
                 perceivedEffort INTEGER,
                 sessionNote TEXT,
-                bandedOnMaxHr INTEGER
+                bandedOnMaxHr INTEGER,
+                lastChanged INTEGER NOT NULL DEFAULT 0
             )
             """
         )
@@ -71,6 +72,27 @@ class SettleRunRowQueryTest {
 
     @After
     fun tearDown() = db.close()
+
+    @Test
+    fun `settling a Run moves its lastChanged forward`() {
+        givenRunStillRecording(67L)
+        db.exec("UPDATE sessions SET lastChanged = $startedAt WHERE id = 67")
+
+        settle(67L, durationSeconds = 292, endTime = startedAt + 292_000)
+
+        assertEquals(true, valueOf(67L, "lastChanged") > startedAt)
+    }
+
+    @Test
+    fun `a write inside the same second still moves lastChanged past its old value`() {
+        givenRunStillRecording(67L)
+        val farAhead = System.currentTimeMillis() + 3_600_000
+        db.exec("UPDATE sessions SET lastChanged = $farAhead WHERE id = 67")
+
+        db.exec("UPDATE sessions SET perceivedEffort = 5, $ADVANCE_LAST_CHANGED WHERE id = 67")
+
+        assertEquals(farAhead + 1, valueOf(67L, "lastChanged"))
+    }
 
     @Test
     fun `the settler that finds the row unfinished is the one that settles it`() {
