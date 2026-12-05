@@ -21,7 +21,7 @@ class HistoryExportTest {
 
     private fun run(id: Int, day: LocalDate, score: Int?, walk: Boolean = false): SnapshotRun {
         val start = day.atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
-        return SnapshotRun("00000000-0000-4000-8000-%012d".format(id), start, start + 45 * 60_000L, score, walk)
+        return SnapshotRun("00000000-0000-4000-8000-%012d".format(id), start, start + 45 * 60_000L, score, walk, durationSeconds = 45 * 60L)
     }
 
     private fun assertFullHistoryValid(json: String) {
@@ -139,9 +139,21 @@ class HistoryExportTest {
         // 1 Dec 23:30 in UTC-8 is 2 Dec 07:30 UTC; the export zone is UTC.
         val start = java.time.ZonedDateTime.of(2026, 12, 1, 23, 30, 0, 0, la).toInstant().toEpochMilli()
         val r = SnapshotRun("00000000-0000-4000-8000-000000000001", start, start + 45 * 60_000L, 70, false,
-            ranAtUtcOffsetSeconds = -8 * 3600)
+            ranAtUtcOffsetSeconds = -8 * 3600, durationSeconds = 45 * 60L)
         val json = buildFullHistoryExport(listOf(r), today, ZoneId.of("UTC"), now)
         val first = JsonParser.parseString(json).asJsonObject.getAsJsonArray("fatigue")[0].asJsonObject["date"].asString
         assertEquals("2026-12-01", first)
+    }
+
+    @Test
+    fun `the export leaves out sessions under 600 seconds and sends each Run's length`() {
+        fun r(id: Int, secs: Long): SnapshotRun {
+            val start = today.minusDays(id.toLong()).atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+            return SnapshotRun("00000000-0000-4000-8000-%012d".format(id), start, start + secs * 1_000L, 50, false, durationSeconds = secs)
+        }
+        val json = buildFullHistoryExport(listOf(r(3, 599), r(2, 600), r(1, 3_000)), today, zone, now)
+        assertFullHistoryValid(json)
+        val runs = JsonParser.parseString(json).asJsonObject.getAsJsonArray("runs").map { it.asJsonObject }
+        assertEquals(listOf(600L, 3_000L), runs.map { it["durationSeconds"].asLong })
     }
 }

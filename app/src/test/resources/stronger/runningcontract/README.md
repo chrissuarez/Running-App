@@ -18,7 +18,8 @@ RunningSnapshot {
   formatVersion: 1
   generatedAt:   instant, UTC, ends in Z
   fatigue: [ { date: yyyy-MM-dd (the phone's time zone), value: number } ]  // oldest first, no gaps
-  runs:    [ { runId: UUID, endTime: instant (UTC), effortScore: number | null, walk: boolean } ]
+  runs:    [ { runId: UUID, endTime: instant (UTC), effortScore: number | null, walk: boolean,
+             durationSeconds?: number | null } ]
 }
 ```
 
@@ -29,6 +30,9 @@ RunningSnapshot {
 - Days with no Run still have a Fatigue entry. `runs` has only non-deleted Runs that ended in the
   same window, oldest first. "Empty history" is 180 Fatigue entries and no Runs.
 - `effortScore` is `null` when the Run has no heart rate, never `0`.
+- `durationSeconds` (optional, additive: no version bump) is the Run's length in seconds as the Running app
+  shows it; `null` or absent when unknown. A session under 600 seconds (10 minutes) is not a Run: the Running
+  app leaves it out, and the Gym app ignores it too. A Run with no `durationSeconds` still counts.
 - `runId` is the Run's permanent UUID, never the internal auto-increment ID.
 - A schema cannot say "the days are consecutive" or "the last day is today", so the validator
   checks consecutive days, oldest first, and that each timestamp is a real instant. "Ending today" is the Running app's own test.

@@ -768,6 +768,7 @@ data class SnapshotRunProjection(
     val effortScore: Int?,
     val isWalk: Boolean = false,
     val ranAtUtcOffsetSeconds: Int? = null,
+    val durationSeconds: Long = 0,
 )
 
 /**
@@ -1724,7 +1725,7 @@ interface SessionDao {
      */
     @Query(
         """
-        SELECT runId, startTime, endTime, effortScore, isWalk, ranAtUtcOffsetSeconds FROM sessions
+        SELECT runId, startTime, endTime, effortScore, isWalk, ranAtUtcOffsetSeconds, durationSeconds FROM sessions
         WHERE endTime > 0
         ORDER BY startTime ASC
         """

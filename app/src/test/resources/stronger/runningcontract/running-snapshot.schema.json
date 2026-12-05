@@ -72,6 +72,10 @@
         "walk": {
           "description": "True when the Run is marked as a Walk.",
           "type": "boolean"
+        },
+        "durationSeconds": {
+          "description": "Optional, additive (no formatVersion bump). The Run's length in seconds as the Running app shows it. Null or absent when unknown. The Gym app ignores a Run under 600 seconds; a Run with no value still counts.",
+          "type": ["number", "null"]
         }
       }
     },
