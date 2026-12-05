@@ -7,7 +7,8 @@ import org.junit.Test
 class RunArchiveContentsTest {
 
     private fun run(id: Long, finished: Boolean) =
-        RunnerSession(id = id, startTime = id * 1000, endTime = if (finished) id * 2000 else 0)
+        RunnerSession(id = id, startTime = id * 1000, endTime = if (finished) id * 2000 else 0,
+            runId = "run-$id", lastChanged = 0L)
 
     @Test
     fun `a finished run with a route gets a GPX of its own`() {

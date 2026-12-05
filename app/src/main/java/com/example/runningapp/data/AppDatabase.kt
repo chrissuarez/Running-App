@@ -219,7 +219,7 @@ suspend fun SessionDao.settleRunRow(finished: RunnerSession): Boolean =
         stageSettled = finished.stageSettled,
     ) == 1
 
-@Entity(tableName = "sessions")
+@Entity(tableName = "sessions", indices = [Index(value = ["runId"], unique = true)])
 data class RunnerSession(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val startTime: Long,
@@ -493,6 +493,42 @@ data class RunnerSession(
      * way anything should ask.
      */
     val ranAlongRouteReversed: Boolean = false,
+    /**
+     * The Run's permanent id outside the app (#562) — see [RunIdentity]. Random for a new Run; named
+     * from the start time, once, for a Run kept before ids existed ([MIGRATION_45_46]). Never
+     * rewritten: not by an edit, an update or a restore.
+     */
+    @ColumnInfo(defaultValue = "")
+    val runId: String = RunIdentity.newRunId(),
+    /**
+     * When something the Gym app or the hub is sent about this Run last changed, epoch millis UTC
+     * (#562). Moved by every write that changes such a field ([SessionDao.setIsWalk] is the one the
+     * runner reaches today); the upgrade sets it to the upgrade's own time so every Run is sent once.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val lastChanged: Long = System.currentTimeMillis(),
+)
+
+/**
+ * What is left of a deleted Run (#562): its permanent id, when it was deleted, and its last contents.
+ *
+ * A delete still takes the Run's row and everything recorded under it out of history, which is what
+ * keeps a deleted Run out of every screen and out of Fitness, Fatigue and Form with no read having
+ * to remember to skip it. The tombstone is written in the same transaction
+ * ([SessionDao.tombstoneAndDelete]), so the hub can learn of the delete and keep what was deleted,
+ * and nothing that reads `sessions` ever sees it.
+ */
+@Entity(tableName = "run_tombstones")
+data class RunTombstone(
+    @PrimaryKey val runId: String,
+    /** The internal id the Run had in this database. */
+    val sessionId: Long,
+    val startTime: Long,
+    val endTime: Long,
+    /** The delete's time, epoch millis UTC: a tombstone's last-changed time. */
+    val lastChanged: Long,
+    /** The deleted row as JSON, so the hub can keep the Run's last contents. */
+    val lastContents: String,
 )
 
 /**
@@ -1368,8 +1404,14 @@ interface SessionDao {
      * Run is worth to the record book and to the curves. Only [SessionRepository.markAsWalk] should
      * call it, because the mend that has to follow is half of the act.
      */
-    @Query("UPDATE sessions SET isWalk = :isWalk WHERE id = :sessionId")
-    suspend fun setIsWalk(sessionId: Long, isWalk: Boolean)
+    @Query(
+        "UPDATE sessions SET isWalk = :isWalk, lastChanged = :changedAt WHERE id = :sessionId"
+    )
+    suspend fun setIsWalk(
+        sessionId: Long,
+        isWalk: Boolean,
+        changedAt: Long = System.currentTimeMillis()
+    )
 
     @Query(
         """
@@ -1693,7 +1735,37 @@ interface SessionDao {
 
     @Query("DELETE FROM sessions WHERE id IN (:sessionIds)")
     suspend fun deleteSessionsByIds(sessionIds: List<Long>)
+
+    @Query("SELECT * FROM sessions WHERE id IN (:sessionIds)")
+    suspend fun getSessionsByIds(sessionIds: List<Long>): List<RunnerSession>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTombstones(tombstones: List<RunTombstone>)
+
+    @Query("SELECT * FROM run_tombstones ORDER BY lastChanged ASC")
+    suspend fun getTombstones(): List<RunTombstone>
+
+    /**
+     * The runner's Delete (#562): a tombstone for each Run, then the rows, in one transaction — so
+     * there is never a tombstone for a Run still in history, nor a Run gone with no tombstone.
+     */
+    @Transaction
+    suspend fun tombstoneAndDelete(sessionIds: List<Long>, deletedAt: Long = System.currentTimeMillis()) {
+        sessionIds.chunked(MAX_SESSION_IDS_PER_QUERY).forEach { chunk ->
+            insertTombstones(getSessionsByIds(chunk).map { it.toTombstone(deletedAt) })
+            deleteSessionsByIds(chunk)
+        }
+    }
 }
+
+fun RunnerSession.toTombstone(deletedAt: Long) = RunTombstone(
+    runId = runId,
+    sessionId = id,
+    startTime = startTime,
+    endTime = endTime,
+    lastChanged = deletedAt,
+    lastContents = com.google.gson.Gson().toJson(this),
+)
 
 @Dao
 interface SampleDao {
@@ -1817,9 +1889,10 @@ interface RunPauseDao {
         RecordFillRow::class,
         RunSummaryRow::class,
         WalkMarkDebtRow::class,
-        HistoryDebtRow::class
+        HistoryDebtRow::class,
+        RunTombstone::class
     ],
-    version = 45,
+    version = 46,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -1939,7 +2012,8 @@ fun appDatabaseMigrations(hrProfileProvider: () -> HrProfile): Array<Migration> 
     MIGRATION_41_42,
     MIGRATION_42_43,
     MIGRATION_43_44,
-    MIGRATION_44_45
+    MIGRATION_44_45,
+    MIGRATION_45_46
 )
 
 /**
@@ -2002,6 +2076,52 @@ const val ADD_ROUTE_FLIPPED_SQL = "ALTER TABLE routes ADD COLUMN flipped INTEGER
 val MIGRATION_44_45 = object : Migration(44, 45) {
     override fun migrate(database: SupportSQLiteDatabase) {
         database.execSQL(ADD_ROUTE_FLIPPED_SQL)
+    }
+}
+
+/** The two identity columns, added empty, and the tombstones' table (#562). */
+val ADD_RUN_IDENTITY_SQL: List<String> = listOf(
+    "ALTER TABLE sessions ADD COLUMN runId TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE sessions ADD COLUMN lastChanged INTEGER NOT NULL DEFAULT 0",
+    """
+        CREATE TABLE IF NOT EXISTS `run_tombstones` (
+            `runId` TEXT NOT NULL,
+            `sessionId` INTEGER NOT NULL,
+            `startTime` INTEGER NOT NULL,
+            `endTime` INTEGER NOT NULL,
+            `lastChanged` INTEGER NOT NULL,
+            `lastContents` TEXT NOT NULL,
+            PRIMARY KEY(`runId`)
+        )
+    """.trimIndent(),
+)
+
+/** Only Runs with no id are named, so an id once given is never moved. */
+const val RUNS_WITHOUT_ID_SQL = "SELECT id, startTime FROM sessions WHERE runId = ''"
+const val SET_RUN_ID_SQL = "UPDATE sessions SET runId = ?, lastChanged = ? WHERE id = ?"
+const val CREATE_RUN_ID_INDEX_SQL =
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_sessions_runId` ON `sessions` (`runId`)"
+
+/**
+ * Every Run gets its permanent id (#562), named from its start time ([RunIdentity.backfill]), and
+ * a last-changed time of now so the hub is sent each Run once.
+ *
+ * A pre-upgrade Archive is a v45 database, and restoring one runs this same migration over the same
+ * start times: the same ids, so nothing the hub or the Gym app already knows comes back as a second
+ * Run. An Archive taken after the upgrade already carries its ids and is not touched.
+ */
+val MIGRATION_45_46 = object : Migration(45, 46) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        ADD_RUN_IDENTITY_SQL.forEach { database.execSQL(it) }
+        val rows = ArrayList<Pair<Long, Long>>()
+        database.query(RUNS_WITHOUT_ID_SQL).use { c ->
+            while (c.moveToNext()) rows += c.getLong(0) to c.getLong(1)
+        }
+        val now = System.currentTimeMillis()
+        RunIdentity.backfill(rows).forEach { (id, runId) ->
+            database.execSQL(SET_RUN_ID_SQL, arrayOf<Any>(runId, now, id))
+        }
+        database.execSQL(CREATE_RUN_ID_INDEX_SQL)
     }
 }
 
