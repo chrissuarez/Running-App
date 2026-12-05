@@ -179,6 +179,7 @@
     <p class="lede">One page per part of a run: getting ready, running, and what the app does with it afterwards. Written to be looked things up in, not read end to end.</p>
     <div class="whatsnew">
       <div class="h">Newest thing</div>
+      <p><strong>You can now export your whole running history as a file.</strong> In Prefs, under Backup, tap <strong>Export full running history</strong>. The app saves one file to your Downloads folder, with every day from your first run to today, so you can copy it to the laptop. See <em>Export full running history</em> in <a href="#data">your data</a>.</p>
       <p><strong>Every run now has a permanent name, and a deleted run leaves a note behind.</strong> Nothing changes on screen. Behind it, each run now carries an ID that never changes, so the gym app and the home hub can point at the same run for ever. The first time you open the app after this update it names every run you already have, from the moment it started &mdash; and restoring an older backup names them the same way, so no run turns up twice. Deleting a run works as before: it disappears from History, Records and Progress, and stops counting towards Fitness, Fatigue and Form. The app now also keeps a short note that it was deleted, so the hub can learn about it later. Marking a run a walk is now noted as a change too. See <em>When a page&rsquo;s subject disappears</em> in <a href="#moving">getting around</a>.</p>
       <p><strong>After a run, the app offers to post it to Garmin for you.</strong> The first time you open a run&rsquo;s page after the run, it asks <em>&ldquo;Post this run to Garmin?&rdquo;</em>. Tap <strong>Yes</strong> and Garmin Connect&rsquo;s import page opens inside the app. Tap its upload box and the run&rsquo;s file is already in it: no hunting through Downloads. You sign in to Garmin the first time, and the app keeps you signed in after that. Tap <strong>No</strong> and nothing happens; <strong>Send to Garmin</strong> in the share menu still works. A treadmill run waits until you have typed its distance, so the file Garmin gets has it. Each run asks only once. See <em>Posting the run to Garmin</em> in <a href="#history">History</a>.</p>
       <p><strong>The coach now tells you when the cool-down is over.</strong> When the cool-down runs out and the run ends by itself, the coach says <em>&ldquo;Cool down complete. Run finished.&rdquo;</em> out loud, so you are not left wondering whether it stopped. It stays quiet if you press Stop yourself or skip the cool-down, and a run with no plan has no cool-down to finish. See <em>When the app speaks, and when it doesn&rsquo;t</em> in <a href="#during">during a run</a>.</p>
@@ -1175,6 +1176,13 @@
       </div>
 
       <div class="e">
+        <h3>Export full running history</h3>
+        <p>One button that saves your whole running history as a single file, every day from your first run to today, for working things out on the laptop. It is a one-off: nothing in the app changes, and it is never sent anywhere.</p>
+        <p>The file lands in the phone&rsquo;s <strong>Downloads</strong> folder, named like <em>running-history-20261205-0930.json</em>, and the row then says <em>Saved &hellip; to Downloads</em>. If anything goes wrong it says so and no file is left behind. Walks stay marked as walks, and a run with no heart rate is kept with no score rather than a zero.</p>
+        <div class="where"><b>Where</b> Home → Prefs → Backup → Export full running history</div>
+      </div>
+
+      <div class="e">
         <h3>The Run Journal</h3>
         <p>The app's own plain-text record of what decided whether a run was recording — the run starting, pausing and stopping, the recording being promoted, refused or handed back, the strap arriving or being given up on.</p>
         <p>It exists because Android's own log holds about two hours, and a run plus the walk home is longer, so the minute that would name a cause had already rolled off before anyone could look. It is capped, it rolls, it rides in the archive, and nothing in the app reads it back to make a decision.</p>
@@ -1272,7 +1280,7 @@
 
   <footer class="foot">
     <p><strong>How this page is kept.</strong> It is rebuilt whenever a feature ships, from the source file <code>docs/guide/index.html</code> in the app's own repository, and republished to this same link — so the bookmark keeps working.</p>
-    <p>Last updated <strong>5 December 2026</strong>. Every run now has a permanent ID, and a deleted run leaves a hidden note so the home hub can learn of it. The floating coach's heart rate and next-step line are now bigger, to read from the treadmill. After a run, the app now offers to post it to Garmin, with the file already in Garmin&rsquo;s upload box. The coach now says when the cool-down is over and the run has ended by itself. A floating coach can also sit over other apps during a run, so you can watch something full screen and still see your heart rate. Everything described here is built and running on the phone; anything still to come is called out as such.</p>
+    <p>Last updated <strong>5 December 2026</strong>. Prefs can now export your whole running history as a file in Downloads. Every run now has a permanent ID, and a deleted run leaves a hidden note so the home hub can learn of it. The floating coach's heart rate and next-step line are now bigger, to read from the treadmill. After a run, the app now offers to post it to Garmin, with the file already in Garmin&rsquo;s upload box. The coach now says when the cool-down is over and the run has ended by itself. A floating coach can also sit over other apps during a run, so you can watch something full screen and still see your heart rate. Everything described here is built and running on the phone; anything still to come is called out as such.</p>
   </footer>
 
 </div>

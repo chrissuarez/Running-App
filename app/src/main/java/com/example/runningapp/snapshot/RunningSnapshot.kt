@@ -100,3 +100,13 @@ fun buildRunningSnapshot(
 
 /** An instant in UTC ending in Z, as the contract's pattern wants it. */
 private fun utc(instant: Instant): String = DateTimeFormatter.ISO_INSTANT.format(instant)
+
+/** The snapshot's view of one stored finished Run. */
+fun com.example.runningapp.data.SnapshotRunProjection.toSnapshotRun() = SnapshotRun(
+    runId = runId,
+    startedAtMillis = startTime,
+    endedAtMillis = endTime,
+    effortScore = effortScore,
+    isWalk = isWalk,
+    ranAtUtcOffsetSeconds = ranAtUtcOffsetSeconds,
+)

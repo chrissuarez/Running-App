@@ -62,16 +62,7 @@ class RunningSnapshotProvider : ContentProvider() {
 
     private fun buildNow(): String {
         val dao = context!!.runningAppContainer().database.sessionDao()
-        val runs = runBlocking { dao.snapshotRuns() }.map {
-            SnapshotRun(
-                runId = it.runId,
-                startedAtMillis = it.startTime,
-                endedAtMillis = it.endTime,
-                effortScore = it.effortScore,
-                isWalk = it.isWalk,
-                ranAtUtcOffsetSeconds = it.ranAtUtcOffsetSeconds,
-            )
-        }
+        val runs = runBlocking { dao.snapshotRuns() }.map { it.toSnapshotRun() }
         val zone = ZoneId.systemDefault()
         val now = Instant.now()
         val today = LocalDate.ofInstant(now, zone)
