@@ -95,6 +95,16 @@ class SettleRunRowQueryTest {
     }
 
     @Test
+    fun `a Walk mark stamped behind the old lastChanged still moves it forward`() {
+        givenRunStillRecording(67L)
+        db.exec("UPDATE sessions SET lastChanged = 5000 WHERE id = 67")
+
+        db.exec(SET_IS_WALK.replace(":isWalk", "1").replace(":changedAt", "4000").replace(":sessionId", "67"))
+
+        assertEquals(5001L, valueOf(67L, "lastChanged"))
+    }
+
+    @Test
     fun `the settler that finds the row unfinished is the one that settles it`() {
         givenRunStillRecording(67L)
 

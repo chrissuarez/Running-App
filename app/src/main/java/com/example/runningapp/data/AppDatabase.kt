@@ -47,6 +47,10 @@ const val DELETE_RUN_THAT_RECORDED_NOTHING = """
 const val ADVANCE_LAST_CHANGED =
     "lastChanged = MAX(lastChanged + 1, CAST(strftime('%s','now') AS INTEGER) * 1000)"
 
+/** The Walk mark's statement: stamped with the caller's clock, but never at or behind the old stamp. */
+const val SET_IS_WALK =
+    "UPDATE sessions SET isWalk = :isWalk, lastChanged = MAX(lastChanged + 1, :changedAt) WHERE id = :sessionId"
+
 /**
  * The one statement that settles a Run's row, and the whole of the rule that only one settler may
  * (#315, #382).
@@ -1419,7 +1423,7 @@ interface SessionDao {
      * call it, because the mend that has to follow is half of the act.
      */
     @Query(
-        "UPDATE sessions SET isWalk = :isWalk, lastChanged = :changedAt WHERE id = :sessionId"
+        SET_IS_WALK
     )
     suspend fun setIsWalk(
         sessionId: Long,
