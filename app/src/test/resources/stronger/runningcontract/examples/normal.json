@@ -728,13 +728,15 @@
       "runId": "3f0c9a1e-5b7d-4c2a-9e41-0a6d8b7c1f23",
       "endTime": "2025-06-24T06:42:10Z",
       "effortScore": 48.5,
-      "walk": false
+      "walk": false,
+      "durationSeconds": 1805
     },
     {
       "runId": "9b1d7c44-2e8a-4f60-b3a5-6d2c0e91a7f8",
       "endTime": "2025-06-29T07:31:55Z",
       "effortScore": 71,
-      "walk": false
+      "walk": false,
+      "durationSeconds": 2710.5
     }
   ]
 }

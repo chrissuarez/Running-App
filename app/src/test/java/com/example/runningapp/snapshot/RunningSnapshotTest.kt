@@ -24,14 +24,16 @@ class RunningSnapshotTest {
         day: LocalDate,
         score: Int?,
         walk: Boolean = false,
+        durationSeconds: Long = 45 * 60L,
     ): SnapshotRun {
         val start = day.atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
         return SnapshotRun(
             runId = "00000000-0000-4000-8000-%012d".format(id),
             startedAtMillis = start,
-            endedAtMillis = start + 45 * 60_000L,
+            endedAtMillis = start + durationSeconds * 1_000L,
             effortScore = score,
             isWalk = walk,
+            durationSeconds = durationSeconds,
         )
     }
 
@@ -134,5 +136,34 @@ class RunningSnapshotTest {
         assertValid(json, Variant.FullHistory)
         assertEquals(401, parse(json).getAsJsonArray("fatigue").size())
         assertEquals(2, parse(json).getAsJsonArray("runs").size())
+    }
+
+    private fun sentIds(json: String): List<String> =
+        parse(json).getAsJsonArray("runs").map { it.asJsonObject["runId"].asString }
+
+    @Test
+    fun `a session of 599 seconds is not a Run but 600 seconds is`() {
+        val short = run(1, today.minusDays(3), 50, durationSeconds = 599)
+        val exact = run(2, today.minusDays(2), 50, durationSeconds = 600)
+        val json = snapshot(listOf(short, exact))
+        assertValid(json)
+        assertEquals(listOf(exact.runId), sentIds(json))
+    }
+
+    @Test
+    fun `every Run sent carries its length in seconds`() {
+        val json = snapshot(listOf(run(1, today.minusDays(3), 50, durationSeconds = 2_700), run(2, today.minusDays(1), null, durationSeconds = 600)))
+        assertValid(json)
+        val runs = parse(json).getAsJsonArray("runs").map { it.asJsonObject }
+        assertEquals(listOf(2_700L, 600L), runs.map { it["durationSeconds"].asLong })
+    }
+
+    @Test
+    fun `a left-out session still counts in Fatigue`() {
+        val real = run(1, today.minusDays(3), 80)
+        val short = run(2, today.minusDays(2), 90, durationSeconds = 120)
+        val withShort = fatigueOn(snapshot(listOf(real, short)), today)
+        val without = fatigueOn(snapshot(listOf(real)), today)
+        assertTrue("the short session's Score still feeds the app's own Fatigue", withShort > without)
     }
 }

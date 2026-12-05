@@ -32,7 +32,15 @@ data class SnapshotRun(
     val effortScore: Int?,
     val isWalk: Boolean,
     val ranAtUtcOffsetSeconds: Int? = null,
+    /** The length the app shows for the Run (its recorded clock, pauses included), in seconds. */
+    val durationSeconds: Long,
 )
+
+/**
+ * A session shorter than this is not a Run for anything the Gym app reads (#572): test taps and
+ * fragments. 600 s itself is kept. Nothing is deleted; the session stays in the app's own history.
+ */
+const val SNAPSHOT_MIN_RUN_SECONDS = 600L
 
 /** The first day of the [SNAPSHOT_DAYS]-day window ending on [today]. */
 fun snapshotWindowStart(today: LocalDate): LocalDate = today.minusDays(SNAPSHOT_DAYS - 1)
@@ -42,7 +50,8 @@ fun snapshotWindowStart(today: LocalDate): LocalDate = today.minusDays(SNAPSHOT_
  *
  * Fatigue is the app's own curve ([progressCurve]) built over the whole of history, so the first day
  * of the window carries the training before it. A day before the runner's first scored Run is 0.
- * [runs] are every finished Run in history; the snapshot keeps those that ended inside the window.
+ * [runs] are every finished Run in history; the snapshot keeps those that ended inside the window
+ * and lasted at least [SNAPSHOT_MIN_RUN_SECONDS]. Fatigue still reads every one of them.
  */
 fun buildRunningSnapshot(
     runs: List<SnapshotRun>,
@@ -60,6 +69,7 @@ fun buildRunningSnapshot(
     val fatigueByDay = progressCurve(scored, through = through, zone = zone)
         .associate { it.date to it.fatigue }
     val inWindow = runs
+        .filter { it.durationSeconds >= SNAPSHOT_MIN_RUN_SECONDS }
         .filter { run ->
             val endedOn = Instant.ofEpochMilli(run.endedAtMillis).atZone(zone).toLocalDate()
             !endedOn.isBefore(from) && !endedOn.isAfter(through)
@@ -90,6 +100,7 @@ fun buildRunningSnapshot(
             json.name("effortScore")
             if (run.effortScore == null) json.nullValue() else json.value(run.effortScore.toLong())
             json.name("walk").value(run.isWalk)
+            json.name("durationSeconds").value(run.durationSeconds)
             json.endObject()
         }
         json.endArray()
@@ -109,4 +120,5 @@ fun com.example.runningapp.data.SnapshotRunProjection.toSnapshotRun() = Snapshot
     effortScore = effortScore,
     isWalk = isWalk,
     ranAtUtcOffsetSeconds = ranAtUtcOffsetSeconds,
+    durationSeconds = durationSeconds,
 )
