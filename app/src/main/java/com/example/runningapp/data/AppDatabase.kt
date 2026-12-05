@@ -760,6 +760,16 @@ data class TestRunProjection(
     val ranAtUtcOffsetSeconds: Int? = null,
 )
 
+/** One finished Run as the Running snapshot reads it — see [SessionDao.snapshotRuns] (#563). */
+data class SnapshotRunProjection(
+    val runId: String,
+    val startTime: Long,
+    val endTime: Long,
+    val effortScore: Int?,
+    val isWalk: Boolean = false,
+    val ranAtUtcOffsetSeconds: Int? = null,
+)
+
 /**
  * A finished Run reduced to the two things the Fitness and Fatigue curves need (#63): the day it
  * began, and what it cost.
@@ -1706,6 +1716,20 @@ interface SessionDao {
         """
     )
     fun getScoredRunsFlow(): Flow<List<ScoredRunProjection>>
+
+    /**
+     * Every finished Run in history, oldest first, as the Running snapshot reads it (#563): its
+     * permanent [RunnerSession.runId], when it ran and ended, its Score (null with no heart rate) and
+     * its Walk mark. Deleted Runs are not in `sessions` at all, so no tombstone reaches the snapshot.
+     */
+    @Query(
+        """
+        SELECT runId, startTime, endTime, effortScore, isWalk, ranAtUtcOffsetSeconds FROM sessions
+        WHERE endTime > 0
+        ORDER BY startTime ASC
+        """
+    )
+    suspend fun snapshotRuns(): List<SnapshotRunProjection>
 
     /**
      * Every finished Run in history, oldest first — what the weekly volume bars are totalled from
