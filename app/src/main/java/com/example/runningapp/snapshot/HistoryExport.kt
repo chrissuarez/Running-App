@@ -1,5 +1,6 @@
 package com.example.runningapp.snapshot
 
+import com.example.runningapp.ranOn
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -18,10 +19,17 @@ fun buildFullHistoryExport(
     zone: ZoneId,
     generatedAt: Instant,
 ): String {
+    // The snapshot's run filter reads start and end in the phone's zone; Fatigue places a Run on the
+    // day it was recorded in. Start from whichever is earlier so neither drops the first day.
     val firstDay = runs
-        .flatMap { listOf(it.startedAtMillis, it.endedAtMillis) }
+        .flatMap { run ->
+            listOf(
+                Instant.ofEpochMilli(run.startedAtMillis).atZone(zone).toLocalDate(),
+                Instant.ofEpochMilli(run.endedAtMillis).atZone(zone).toLocalDate(),
+                ranOn(run.startedAtMillis, run.ranAtUtcOffsetSeconds, zone),
+            )
+        }
         .minOrNull()
-        ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
         ?.takeIf { !it.isAfter(today) }
         ?: today
     return buildRunningSnapshot(runs, from = firstDay, through = today, zone = zone, generatedAt = generatedAt)

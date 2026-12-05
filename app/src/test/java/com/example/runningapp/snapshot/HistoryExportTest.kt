@@ -90,11 +90,12 @@ class HistoryExportTest {
         assertEquals("running-history-20261205-1030.json", historyExportFileName(now, ZoneId.of("Europe/Paris")))
     }
 
-    private class FakeSink(var failWith: Exception? = null) : HistoryFileSink {
+    private class FakeSink(var failWith: Exception? = null, val renameTo: String? = null) : HistoryFileSink {
         var saved: Pair<String, ByteArray>? = null
-        override suspend fun save(fileName: String, contents: ByteArray) {
+        override suspend fun save(fileName: String, contents: ByteArray): String {
             failWith?.let { throw it }
             saved = fileName to contents
+            return renameTo ?: fileName
         }
     }
 
@@ -123,5 +124,24 @@ class HistoryExportTest {
     fun `a failure while saving is reported`() = runBlocking {
         val outcome = exporter(FakeSink(java.io.IOException("disk full"))) { emptyList() }.export()
         assertEquals(HistoryExportOutcome.Failed("disk full"), outcome)
+    }
+
+    @Test
+    fun `the outcome names the file the sink really saved`() = runBlocking {
+        val sink = FakeSink(renameTo = "running-history-20261205-0930 (1).json")
+        val outcome = exporter(sink) { emptyList() }.export()
+        assertEquals(HistoryExportOutcome.Saved("running-history-20261205-0930 (1).json"), outcome)
+    }
+
+    @Test
+    fun `a Run recorded a day earlier than the phone zone keeps its first day`() {
+        val la = ZoneId.of("America/Los_Angeles")
+        // 1 Dec 23:30 in UTC-8 is 2 Dec 07:30 UTC; the export zone is UTC.
+        val start = java.time.ZonedDateTime.of(2026, 12, 1, 23, 30, 0, 0, la).toInstant().toEpochMilli()
+        val r = SnapshotRun("00000000-0000-4000-8000-000000000001", start, start + 45 * 60_000L, 70, false,
+            ranAtUtcOffsetSeconds = -8 * 3600)
+        val json = buildFullHistoryExport(listOf(r), today, ZoneId.of("UTC"), now)
+        val first = JsonParser.parseString(json).asJsonObject.getAsJsonArray("fatigue")[0].asJsonObject["date"].asString
+        assertEquals("2026-12-01", first)
     }
 }

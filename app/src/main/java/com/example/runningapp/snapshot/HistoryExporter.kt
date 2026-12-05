@@ -3,9 +3,9 @@ package com.example.runningapp.snapshot
 import java.time.Instant
 import java.time.ZoneId
 
-/** Where a finished export file goes. Writes the whole file or throws, leaving nothing behind. */
+/** Where a finished export file goes. Writes the whole file or throws, leaving nothing behind. Returns the name the file was actually saved under (the phone may number it). */
 interface HistoryFileSink {
-    suspend fun save(fileName: String, contents: ByteArray)
+    suspend fun save(fileName: String, contents: ByteArray): String
 }
 
 sealed interface HistoryExportOutcome {
@@ -29,8 +29,8 @@ class HistoryExporter(
         return try {
             val json = buildFullHistoryExport(loadRuns(), now.atZone(z).toLocalDate(), z, now)
             val name = historyExportFileName(now, z)
-            sink.save(name, json.toByteArray(Charsets.UTF_8))
-            HistoryExportOutcome.Saved(name)
+            val saved = sink.save(name, json.toByteArray(Charsets.UTF_8))
+            HistoryExportOutcome.Saved(saved)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
