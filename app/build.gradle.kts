@@ -141,6 +141,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
     testImplementation("org.mockito.kotlin:mockito-kotlin:5.2.1")
+    // The Running snapshot contract's own validator, copied from chrissuarez/stronger (#563), checks
+    // the snapshot builder's output against the copied schema. Same versions as the master module.
+    testImplementation("com.networknt:json-schema-validator:1.5.6")
+    testImplementation("com.fasterxml.jackson.core:jackson-databind:2.17.2")
     // A real SQLite engine on the laptop, so the one statement a backup is made of (#191) can be
     // checked against a real write-ahead log with a real reader holding it open. 3.41 is well past
     // the 3.27 that introduced VACUUM INTO, and past the 3.32 that ships on the app's minSdk-30
