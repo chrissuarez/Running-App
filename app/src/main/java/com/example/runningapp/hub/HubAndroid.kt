@@ -87,6 +87,7 @@ private fun hubRequest(
     readTimeoutMillis: Int,
 ): HttpReply {
     val connection = URL("${credentials.hubAddress}$path").openConnection() as HttpURLConnection
+    RequestAbort.current.get()?.register { connection.disconnect() }
     try {
         connection.instanceFollowRedirects = false
         connection.useCaches = false

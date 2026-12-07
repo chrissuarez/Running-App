@@ -2,7 +2,15 @@ package com.example.runningapp.hub
 
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -76,5 +84,44 @@ class HttpDetailTransportTest {
             seen.map { "${it.method} ${it.path}" })
         assertEquals("""{"run_id":"r","size":50,"sha256":"h"}""", seen[0].body.decodeToString())
         assertArrayEquals(byteArrayOf(7), seen[1].body)
+    }
+
+    @Test
+    fun `a cancelled upload aborts its request before the call returns`() {
+        val silent = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val received = CountDownLatch(1)
+        val hangUp = CountDownLatch(1)
+        // Takes the request, never answers, and notes when the app hangs up.
+        thread(isDaemon = true) {
+            try {
+                silent.accept().use { socket ->
+                    val input = socket.getInputStream()
+                    received.countDown()
+                    while (input.read() >= 0) Unit
+                    hangUp.countDown()
+                }
+            } catch (e: java.io.IOException) {
+                hangUp.countDown()
+            }
+        }
+        val requestFinished = AtomicBoolean(false)
+        val real = HttpDetailTransport()
+        val watched = object : DetailTransport by real {
+            override fun putWhole(credentials: HubCredentials, runId: String, sha256: String, bytes: ByteArray): HttpReply =
+                try { real.putWhole(credentials, runId, sha256, bytes) } finally { requestFinished.set(true) }
+        }
+        try {
+            runBlocking {
+                val job = launch(Dispatchers.Default) {
+                    RunDetailUploader(watched).upload(HubCredentials("http://127.0.0.1:${silent.localPort}", "id", "s"), "r", BytesPayload(byteArrayOf(1, 2, 3)), System.nanoTime() + 60_000_000_000L)
+                }
+                assertTrue(received.await(10, TimeUnit.SECONDS))
+                job.cancelAndJoin()
+            }
+            assertTrue("the request is still running after the cancelled call returned", requestFinished.get())
+            assertTrue(hangUp.await(5, TimeUnit.SECONDS))
+        } finally {
+            silent.close()
+        }
     }
 }
