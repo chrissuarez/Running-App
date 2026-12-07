@@ -15,7 +15,7 @@ import com.example.runningapp.runningAppContainer
 import java.util.concurrent.TimeUnit
 
 /**
- * One [HubSync.run] in the background. Only a fault that may pass is retried (WorkManager's backoff);
+ * One [HubSync.run] in the background (summaries, then Run detail files). Only a fault that may pass is retried (WorkManager's backoff);
  * a sign-in failure, a hub needing an update or no credentials end the work, so a dead token never
  * burns the battery.
  */
