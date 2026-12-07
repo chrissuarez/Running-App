@@ -304,6 +304,18 @@ class AppContainer(context: Context) {
                 ),
                 uploader = com.example.runningapp.hub.RunDetailUploader(com.example.runningapp.hub.HttpDetailTransport()),
             ),
+            // The newest monthly Archive in the backup folder, in chunks (#565).
+            archives = com.example.runningapp.hub.ArchiveSync(
+                source = com.example.runningapp.hub.FolderArchiveSource(
+                    folder = {
+                        SafArchiveFolder
+                            .grantedFolder(appContext, settingsRepository.userSettingsFlow.first().backupFolderUri)
+                            ?.let { SafArchiveFolder(appContext, it) }
+                    },
+                    directory = java.io.File(appContext.cacheDir, "hub-archive"),
+                ),
+                uploader = com.example.runningapp.hub.ArchiveUploader(com.example.runningapp.hub.HttpArchiveTransport()),
+            ),
         )
     }
 
@@ -418,7 +430,11 @@ class AppContainer(context: Context) {
                     ?.let { SafArchiveFolder(appContext, it) }
             },
             contents = { at -> contents.entries(at) },
-            onArchived = { at -> settingsRepository.setLastBackupAt(at) },
+            onArchived = { at ->
+                // The new Archive goes to the hub too (#565): asked first, so a settings write that fails cannot lose it.
+                runCatching { com.example.runningapp.hub.HubSyncSchedule.now(appContext) }
+                settingsRepository.setLastBackupAt(at)
+            },
             now = { System.currentTimeMillis() }
         )
     }

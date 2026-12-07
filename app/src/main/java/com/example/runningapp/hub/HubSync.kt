@@ -39,6 +39,14 @@ interface SyncLedger {
     fun detailSetAside(): Map<String, Long>
     fun putDetailAside(id: String, lastChanged: Long)
 
+    /** Archive file name to the size the hub stored. */
+    fun archiveAcked(): Map<String, Long>
+    fun acknowledgeArchive(name: String, size: Long)
+
+    /** Archive file name to the size the hub refused. */
+    fun archiveSetAside(): Map<String, Long>
+    fun putArchiveAside(name: String, size: Long)
+
     /** Forgets every acknowledgement and set-aside Run, and records [owner] as the hub they now belong to. */
     fun forgetAll(owner: String)
     fun owner(): String?
@@ -63,6 +71,15 @@ class DetailSync(
         const val DEADLINE_MILLIS = 9 * 60_000L
     }
 }
+
+/**
+ * What uploading the monthly Archive needs: where it comes from and how it goes (#565). One [HubSync.run]
+ * shares its deadline between Run detail files and the Archive, so the whole stays under what a background job gets.
+ */
+class ArchiveSync(
+    val source: ArchiveSource,
+    val uploader: ArchiveUploader,
+)
 
 /** How one [HubSync.run] ended. */
 enum class SyncRun { Done, NotSetUp, SignInFailed, HubTooOld, Refused, RetryLater }
@@ -89,6 +106,9 @@ data class SyncStatus(val waiting: Int, val problem: SyncProblem?, val setAside:
  * the hub stores the file at the Run's current last-changed time, so an edit (which moves that time)
  * sends it again and a failed upload simply stays waiting for the next attempt. The time acknowledged is
  * the one the upload began with, so an edit made while it was in flight leaves the Run waiting.
+ *
+ * Last, the newest monthly Archive goes up in chunks (#565, [archives]) unless the hub already stored or
+ * refused that very file; an interrupted upload resumes at the next attempt.
  */
 class HubSync(
     private val credentials: () -> HubCredentials?,
@@ -97,6 +117,7 @@ class HubSync(
     private val transport: PushTransport,
     private val batchSize: Int = BATCH_SIZE,
     private val details: DetailSync? = null,
+    private val archives: ArchiveSync? = null,
 ) {
     private val running = Mutex()
     private val ledgerLock = Mutex()
@@ -118,7 +139,11 @@ class HubSync(
         if (ledger.problem() == SyncProblem.SignInFailed.name to fingerprint(hub)) return SyncRun.SignInFailed
         ownedBy(hub)
         val summaries = pushSummaries(hub)
-        return if (summaries == SyncRun.Done) pushDetails(hub) else summaries
+        if (summaries != SyncRun.Done) return summaries
+        // One deadline for both: what the detail files leave goes to the Archive, and what neither finishes goes at the next attempt.
+        val stopAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(details?.deadlineMillis ?: DetailSync.DEADLINE_MILLIS)
+        val detailRun = pushDetails(hub, stopAt)
+        return if (detailRun == SyncRun.Done) pushArchive(hub, stopAt) else detailRun
     }
 
     private suspend fun pushSummaries(hub: HubCredentials): SyncRun {
@@ -172,9 +197,8 @@ class HubSync(
      * newest first, until [DetailSync.deadlineMillis] is spent. A hub or network that is not answering
      * ends the attempt with the rest still waiting; a Run that alone goes wrong is skipped, and the others go on.
      */
-    private suspend fun pushDetails(hub: HubCredentials): SyncRun {
+    private suspend fun pushDetails(hub: HubCredentials, stopAt: Long): SyncRun {
         val sync = details ?: return SyncRun.Done
-        val stopAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(sync.deadlineMillis)
         for (record in waitingDetails().sortedByDescending { it.lastChanged }) {
             if (System.nanoTime() >= stopAt) return SyncRun.RetryLater
             val outcome = try {
@@ -197,6 +221,44 @@ class HubSync(
             }
         }
         return SyncRun.Done
+    }
+
+    /**
+     * Uploads the newest Archive the hub has not stored or refused (#565), in chunks, resuming what an earlier
+     * attempt left. Anything that goes wrong reading the folder or the file costs only this upload: it is tried
+     * again at the next attempt, and never stops the sync.
+     */
+    private suspend fun pushArchive(hub: HubCredentials, stopAt: Long): SyncRun {
+        val sync = archives ?: return SyncRun.Done
+        var size = 0L
+        val file = try {
+            val latest = sync.source.latest() ?: return SyncRun.Done
+            if (latest.name in ledger.archiveAcked() || latest.name in ledger.archiveSetAside()) return SyncRun.Done
+            latest
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return SyncRun.Done
+        }
+        if (System.nanoTime() >= stopAt) return SyncRun.RetryLater
+        val outcome = try {
+            val payload = sync.source.open(file)
+            if (payload == null) null else payload.use { size = it.size; sync.uploader.upload(hub, file.month, it, stopAt) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DetailOutcome.RunFailed
+        }
+        return when (outcome) {
+            null, DetailOutcome.RunFailed -> SyncRun.Done
+            DetailOutcome.Stored ->
+                if (fromSavedHub(hub) { ledger.acknowledgeArchive(file.name, size) }) SyncRun.Done else SyncRun.RetryLater
+            DetailOutcome.Refused ->
+                if (fromSavedHub(hub) { ledger.putArchiveAside(file.name, size) }) SyncRun.Done else SyncRun.RetryLater
+            DetailOutcome.RetryLater -> SyncRun.RetryLater
+            DetailOutcome.SignInFailed -> stop(SyncProblem.SignInFailed, hub, SyncRun.SignInFailed)
+            DetailOutcome.HubTooOld -> stop(SyncProblem.HubTooOld, hub, SyncRun.HubTooOld)
+        }
     }
 
     /** The finished Runs whose detail file the hub neither holds nor refused at their current last-changed time. */

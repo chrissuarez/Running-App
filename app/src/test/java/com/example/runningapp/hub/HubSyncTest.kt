@@ -29,7 +29,13 @@ class InMemoryLedger : SyncLedger {
     override fun acknowledgeDetail(id: String, lastChanged: Long) { detailAcks[id] = lastChanged }
     override fun detailSetAside() = detailAside.toMap()
     override fun putDetailAside(id: String, lastChanged: Long) { detailAside[id] = lastChanged }
-    override fun forgetAll(owner: String) { acks.clear(); aside.clear(); detailAcks.clear(); detailAside.clear(); ownerAddress = owner }
+    val archiveAcks = mutableMapOf<String, Long>()
+    val archiveAside = mutableMapOf<String, Long>()
+    override fun archiveAcked() = archiveAcks.toMap()
+    override fun acknowledgeArchive(name: String, size: Long) { archiveAcks[name] = size }
+    override fun archiveSetAside() = archiveAside.toMap()
+    override fun putArchiveAside(name: String, size: Long) { archiveAside[name] = size }
+    override fun forgetAll(owner: String) { acks.clear(); aside.clear(); detailAcks.clear(); detailAside.clear(); archiveAcks.clear(); archiveAside.clear(); ownerAddress = owner }
     override fun owner() = ownerAddress
     override fun problem() = lastProblem
     override fun saveProblem(problem: String?, with: String) { lastProblem = problem?.let { it to with } }

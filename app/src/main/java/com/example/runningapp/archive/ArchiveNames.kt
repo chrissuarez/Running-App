@@ -89,6 +89,16 @@ object ArchiveNames {
     fun isAbandoned(fileName: String): Boolean = IN_PROGRESS_NAME.matches(fileName)
 
     /**
+     * The `YYYY-MM` an archive was made in (local time, as its name says), or null when [fileName] is not a
+     * finished archive of this app. This is the month the hub files it under.
+     */
+    fun monthOf(fileName: String): String? =
+        if (isArchive(fileName)) fileName.substring(PREFIX.length, PREFIX.length + 7) else null
+
+    /** The newest finished archive among [fileNames] (they sort oldest-first as text), or null when there is none. */
+    fun newest(fileNames: List<String>): String? = fileNames.filter(::isArchive).maxOrNull()
+
+    /**
      * Which of the folder's files a completed backup should now delete.
      *
      * Two kinds, and the distinction matters:

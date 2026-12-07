@@ -87,6 +87,19 @@ class HttpDetailTransportTest {
     }
 
     @Test
+    fun `the Archive flow uses the archive routes and names the month`() {
+        val archives = HttpArchiveTransport()
+        archives.startUpload(creds, archiveStartBody("2026-11", 50, "h"))
+        archives.putChunk(creds, "up 1", 2, byteArrayOf(7))
+        archives.complete(creds, "up 1")
+        assertEquals(listOf("POST /sync/v1/archives", "PUT /sync/v1/archives/up%201/chunks/2", "POST /sync/v1/archives/up%201/complete"),
+            seen.map { "${it.method} ${it.path}" })
+        assertEquals("""{"month":"2026-11","size":50,"sha256":"h"}""", seen[0].body.decodeToString())
+        assertEquals("id.access", seen[1].headers["cf-access-client-id"])
+        assertArrayEquals(byteArrayOf(7), seen[1].body)
+    }
+
+    @Test
     fun `a cancelled upload aborts its request before the call returns`() {
         val silent = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val received = CountDownLatch(1)
