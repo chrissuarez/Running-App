@@ -72,6 +72,12 @@ class RunSummaryWireTest {
     }
 
     @Test
+    fun `an oversized batch with an HTML error page is too large, not a sign-in failure`() {
+        assertEquals(PushReply.TooLarge, readReply(HttpReply(413, "text/html", "<html>Payload Too Large</html>")))
+        assertEquals(PushReply.TooLarge, readReply(HttpReply(413, null, "<!DOCTYPE html><title>413</title>")))
+    }
+
+    @Test
     fun `a transient status with an HTML error page is retried, not read as a sign-in failure`() {
         for (status in listOf(408, 429, 500, 502, 503, 504)) {
             assertEquals(PushReply.RetryLater, readReply(HttpReply(status, "text/html", "<html>Bad gateway</html>")))
