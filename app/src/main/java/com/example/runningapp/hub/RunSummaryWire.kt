@@ -129,13 +129,17 @@ sealed interface PushReply {
     data object RetryLater : PushReply
 }
 
-/** Sorts the hub's answer by the rules in docs/hub-sync-v1.md, as the Gym app does. */
+/**
+ * Sorts the hub's answer by the rules in docs/hub-sync-v1.md, as the Gym app does; a status with its own
+ * handling (408, 429, 5xx, 413) is decided before the HTML-page check, which only means SignInFailed for a status nothing else claims.
+ */
 internal fun readReply(reply: HttpReply): PushReply {
     val html = reply.contentType?.contains("html", ignoreCase = true) == true ||
         reply.body.trimStart().startsWith("<")
     val status = reply.status
-    // A transient status wins over an HTML body: a proxy's 502 page is an outage, not a sign-in refusal.
+    // A proxy's 502 or 413 page is an outage or an oversized batch, not a sign-in refusal.
     if (status == 408 || status == 429 || status >= 500) return PushReply.RetryLater
+    if (status == 413) return PushReply.TooLarge
     if (status in 300..399 || status == 401 || html) return PushReply.SignInFailed
     val json = try {
         JsonParser.parseString(reply.body).takeIf { it.isJsonObject }?.asJsonObject
@@ -146,7 +150,6 @@ internal fun readReply(reply: HttpReply): PushReply {
     val error = json.text("error").orEmpty()
     val recordId = json.text("record_id")?.takeIf { error == "bad_record" && it.isNotBlank() }
     if (status == 403 && recordId == null) return PushReply.SignInFailed
-    if (status == 413) return PushReply.TooLarge
     if (error == "format_version_too_new") return PushReply.HubTooOld
     val message = json.text("message")?.takeIf { it.isNotBlank() } ?: "HTTP $status"
     return PushReply.Refused(message, recordId)
