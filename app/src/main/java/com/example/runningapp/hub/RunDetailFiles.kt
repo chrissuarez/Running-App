@@ -15,9 +15,9 @@ import java.security.MessageDigest
 /**
  * A detail file kept on disk in the app's cache: its size and SHA-256 are worked out by reading it in
  * pieces, and chunks are read from it a piece at a time, so a big file is never held whole beyond the
- * one request that sends it. Closing deletes it.
+ * one request that sends it. Closing deletes it, unless it is kept ([deleteOnClose]).
  */
-class FilePayload(private val file: File) : DetailPayload {
+class FilePayload(private val file: File, private val deleteOnClose: Boolean = true) : DetailPayload {
     override val size: Long = file.length()
     override val sha256: String = file.inputStream().use { input ->
         val digest = MessageDigest.getInstance("SHA-256")
@@ -38,7 +38,7 @@ class FilePayload(private val file: File) : DetailPayload {
     }
 
     override fun close() {
-        file.delete()
+        if (deleteOnClose) file.delete()
     }
 }
 

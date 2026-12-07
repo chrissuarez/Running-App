@@ -242,19 +242,27 @@ class HubSync(
         }
         if (System.nanoTime() >= stopAt) return SyncRun.RetryLater
         val outcome = try {
-            val payload = sync.source.open(file)
+            val payload = sync.source.open(file, stopAt)
             if (payload == null) null else payload.use { size = it.size; sync.uploader.upload(hub, file.month, it, stopAt) }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: StagingUnfinished) {
+            return SyncRun.RetryLater // the copy so far is kept; the next attempt carries on
         } catch (e: Exception) {
             DetailOutcome.RunFailed
         }
         return when (outcome) {
             null, DetailOutcome.RunFailed -> SyncRun.Done
-            DetailOutcome.Stored ->
-                if (fromSavedHub(hub) { ledger.acknowledgeArchive(file.name, size) }) SyncRun.Done else SyncRun.RetryLater
-            DetailOutcome.Refused ->
-                if (fromSavedHub(hub) { ledger.putArchiveAside(file.name, size) }) SyncRun.Done else SyncRun.RetryLater
+            DetailOutcome.Stored -> {
+                val saved = fromSavedHub(hub) { ledger.acknowledgeArchive(file.name, size) }
+                runCatching { sync.source.done(file) }
+                if (saved) SyncRun.Done else SyncRun.RetryLater
+            }
+            DetailOutcome.Refused -> {
+                val saved = fromSavedHub(hub) { ledger.putArchiveAside(file.name, size) }
+                runCatching { sync.source.done(file) }
+                if (saved) SyncRun.Done else SyncRun.RetryLater
+            }
             DetailOutcome.RetryLater -> SyncRun.RetryLater
             DetailOutcome.SignInFailed -> stop(SyncProblem.SignInFailed, hub, SyncRun.SignInFailed)
             DetailOutcome.HubTooOld -> stop(SyncProblem.HubTooOld, hub, SyncRun.HubTooOld)
