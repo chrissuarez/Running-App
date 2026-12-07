@@ -134,8 +134,9 @@ internal fun readReply(reply: HttpReply): PushReply {
     val html = reply.contentType?.contains("html", ignoreCase = true) == true ||
         reply.body.trimStart().startsWith("<")
     val status = reply.status
-    if (status in 300..399 || status == 401 || html) return PushReply.SignInFailed
+    // A transient status wins over an HTML body: a proxy's 502 page is an outage, not a sign-in refusal.
     if (status == 408 || status == 429 || status >= 500) return PushReply.RetryLater
+    if (status in 300..399 || status == 401 || html) return PushReply.SignInFailed
     val json = try {
         JsonParser.parseString(reply.body).takeIf { it.isJsonObject }?.asJsonObject
     } catch (e: Exception) {
