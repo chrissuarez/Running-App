@@ -20,7 +20,7 @@ class BytesPayload(private val bytes: ByteArray, override val sha256: String = s
 }
 
 /** A hub that follows docs/hub-sync-v1.md with a tiny chunk size, so a few bytes make several chunks. */
-class FakeDetailHub(val chunkSize: Int = 4) : DetailTransport {
+class FakeDetailHub(val chunkSize: Int = 4, private val keyField: String = "run_id") : DetailTransport {
     val stored = mutableMapOf<String, ByteArray>()
     private val uploads = mutableMapOf<String, Upload>()
     val calls = mutableListOf<String>()
@@ -43,7 +43,7 @@ class FakeDetailHub(val chunkSize: Int = 4) : DetailTransport {
     override fun startUpload(credentials: HubCredentials, body: String): HttpReply {
         step("start")?.let { return it }
         val o = com.google.gson.JsonParser.parseString(body).asJsonObject
-        val runId = o.get("run_id").asString.lowercase(); val size = o.get("size").asLong; val sha = o.get("sha256").asString
+        val runId = o.get(keyField).asString.lowercase(); val size = o.get("size").asLong; val sha = o.get("sha256").asString
         val up = uploads.values.firstOrNull { it.runId == runId && it.size == size && it.sha == sha } ?: Upload(runId, size, sha)
         val id = "up-$runId"
         uploads[id] = up

@@ -9,7 +9,7 @@ import java.io.Closeable
 /** A file up to this size goes in one request; bigger ones in chunks of exactly this size (stronger docs/hub-sync-v1.md). */
 const val DETAIL_CHUNK_BYTES = 20 * 1024 * 1024
 
-/** A Run's detail file as bytes on disk: read a piece at a time, never loaded whole unless it fits one request. */
+/** A file (a Run's detail file, an Archive) as bytes on disk: read a piece at a time, never loaded whole unless it fits one request. */
 interface DetailPayload : Closeable {
     val size: Long
 
@@ -129,6 +129,10 @@ fun chunkPlan(size: Long, chunkSize: Int): List<Pair<Long, Int>> =
 
 private val bodyGson = Gson()
 
-/** The body that starts (or resumes) a chunked upload. */
+/** The body that starts (or resumes) a chunked Run detail upload. */
 internal fun startUploadBody(runId: String, size: Long, sha256: String): String =
     bodyGson.toJson(linkedMapOf("run_id" to runId, "size" to size, "sha256" to sha256))
+
+/** The body that starts (or resumes) a chunked Archive upload: the month is `YYYY-MM`. */
+internal fun archiveStartBody(month: String, size: Long, sha256: String): String =
+    bodyGson.toJson(linkedMapOf("month" to month, "size" to size, "sha256" to sha256))

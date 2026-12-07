@@ -3,6 +3,7 @@ package com.example.runningapp.archive
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -197,5 +198,32 @@ class ArchiveNamesTest {
         )
 
         assertEquals(listOf("running-app-archive-2026-05-01-080000.zip"), ArchiveNames.retire(names))
+    }
+
+    @Test
+    fun `the month an archive was made in comes from its name`() {
+        assertEquals("2026-07", ArchiveNames.monthOf("running-app-archive-2026-07-30-071200.zip"))
+        assertEquals("2026-12", ArchiveNames.monthOf("running-app-archive-2026-12-01-0712.zip"))
+    }
+
+    @Test
+    fun `a name that is not a finished archive has no month`() {
+        assertNull(ArchiveNames.monthOf("running-app-archive-2026-07-30-071200.zip.part"))
+        assertNull(ArchiveNames.monthOf("running-app-archive-family.zip"))
+        assertNull(ArchiveNames.monthOf("holiday.jpg"))
+    }
+
+    @Test
+    fun `the newest archive is the last name in order, and lookalikes never count`() {
+        val names = listOf(
+            "holiday.jpg",
+            "running-app-archive-2026-06-01-080000.zip",
+            "running-app-archive-2026-07-30-071200.zip.part",
+            "running-app-archive-zzz.zip",
+            "running-app-archive-2026-07-01-080000.zip"
+        )
+        assertEquals("running-app-archive-2026-07-01-080000.zip", ArchiveNames.newest(names))
+        assertNull(ArchiveNames.newest(listOf("holiday.jpg", "running-app-archive-2026-07-30-071200.zip.part")))
+        assertNull(ArchiveNames.newest(emptyList()))
     }
 }

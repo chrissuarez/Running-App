@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.example.runningapp.hub.ArchiveReader
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,7 +27,7 @@ import kotlinx.coroutines.withContext
  * unmounted SD card and a deleted folder are all the same event to a backup — the folder is not
  * there — and [Archiver] reports them as one.
  */
-class SafArchiveFolder(context: Context, private val treeUri: Uri) : ArchiveFolder {
+class SafArchiveFolder(context: Context, private val treeUri: Uri) : ArchiveFolder, ArchiveReader {
 
     private val resolver = context.applicationContext.contentResolver
 
@@ -37,6 +39,11 @@ class SafArchiveFolder(context: Context, private val treeUri: Uri) : ArchiveFold
 
     override suspend fun list(): List<String> = withContext(Dispatchers.IO) {
         children().map { it.name }
+    }
+
+    /** The file's bytes for the upload to the hub (#565), or null when it is no longer in the folder. */
+    override suspend fun read(fileName: String): InputStream? = withContext(Dispatchers.IO) {
+        documentUri(fileName)?.let { resolver.openInputStream(it) ?: throw IOException("Could not open $fileName for reading") }
     }
 
     override suspend fun write(fileName: String, contents: suspend (OutputStream) -> Unit) {

@@ -8,7 +8,7 @@ import java.net.URL
 /**
  * The [SyncLedger] in SharedPreferences: one key per acknowledged or set-aside Run. Not a secret (it
  * holds Run ids, times and a hash of the credentials). Kept apart from the Run database on purpose, so
- * syncing never changes the database's shape. The Run detail files (#566) have their own keys, so a Run
+ * syncing never changes the database's shape. The Run detail files (#566) and the Archives (#565) have their own keys, so a Run
  * can be backed up as a summary and still be waiting for its detail file.
  */
 class PrefsSyncLedger(context: Context) : SyncLedger {
@@ -38,6 +38,17 @@ class PrefsSyncLedger(context: Context) : SyncLedger {
         prefs.edit().putLong(DETAIL_ASIDE + id, lastChanged).commit()
     }
 
+    override fun archiveAcked(): Map<String, Long> = withPrefix(ARCHIVE_ACK)
+    override fun archiveSetAside(): Map<String, Long> = withPrefix(ARCHIVE_ASIDE)
+
+    override fun acknowledgeArchive(name: String, size: Long) {
+        prefs.edit().putLong(ARCHIVE_ACK + name, size).commit()
+    }
+
+    override fun putArchiveAside(name: String, size: Long) {
+        prefs.edit().putLong(ARCHIVE_ASIDE + name, size).commit()
+    }
+
     override fun forgetAll(owner: String) {
         val edit = prefs.edit()
         prefs.all.keys.filter { key -> FORGOTTEN.any(key::startsWith) }.forEach(edit::remove)
@@ -64,7 +75,9 @@ class PrefsSyncLedger(context: Context) : SyncLedger {
         const val ASIDE = "aside:"
         const val DETAIL_ACK = "detail-ack:"
         const val DETAIL_ASIDE = "detail-aside:"
-        val FORGOTTEN = listOf(ACK, ASIDE, DETAIL_ACK, DETAIL_ASIDE)
+        const val ARCHIVE_ACK = "archive-ack:"
+        const val ARCHIVE_ASIDE = "archive-aside:"
+        val FORGOTTEN = listOf(ACK, ASIDE, DETAIL_ACK, DETAIL_ASIDE, ARCHIVE_ACK, ARCHIVE_ASIDE)
         const val OWNER = "owner"
         const val PROBLEM = "problem"
         const val PROBLEM_WITH = "problem_with"
@@ -126,25 +139,39 @@ class HttpPushTransport(
     }
 }
 
+/**
+ * The chunked upload routes under [uploadsBase]: `POST <base>` starts, `PUT <base>/{id}/chunks/{n}`, `POST <base>/{id}/complete`.
+ * The Run detail files and the Archives differ only in that base (docs/hub-sync-v1.md).
+ */
+open class HttpChunkedTransport(
+    private val uploadsBase: String,
+    private val connectTimeoutMillis: Int = 15_000,
+    private val readTimeoutMillis: Int = 90_000,
+) : ChunkedTransport {
+    override fun startUpload(credentials: HubCredentials, body: String): HttpReply =
+        hubRequest(credentials, "POST", uploadsBase, "application/json; charset=utf-8", emptyMap(), body.encodeToByteArray(), connectTimeoutMillis, readTimeoutMillis)
+
+    override fun putChunk(credentials: HubCredentials, uploadId: String, index: Int, bytes: ByteArray): HttpReply =
+        hubRequest(credentials, "PUT", "$uploadsBase/${encode(uploadId)}/chunks/$index", "application/octet-stream", emptyMap(), bytes, connectTimeoutMillis, readTimeoutMillis)
+
+    override fun complete(credentials: HubCredentials, uploadId: String): HttpReply =
+        hubRequest(credentials, "POST", "$uploadsBase/${encode(uploadId)}/complete", "application/json", emptyMap(), ByteArray(0), connectTimeoutMillis, readTimeoutMillis)
+
+    /** An id the hub chose goes into the path as one segment, whatever characters it holds. */
+    private fun encode(segment: String) = java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+}
+
+/** The Archive routes of the hub (docs/hub-sync-v1.md): `/sync/v1/archives...`. */
+class HttpArchiveTransport(connectTimeoutMillis: Int = 15_000, readTimeoutMillis: Int = 90_000) :
+    HttpChunkedTransport("/sync/v1/archives", connectTimeoutMillis, readTimeoutMillis)
+
 /** The Run detail routes of the hub (docs/hub-sync-v1.md): `/sync/v1/run-details...`. */
 class HttpDetailTransport(
     private val connectTimeoutMillis: Int = 15_000,
     private val readTimeoutMillis: Int = 90_000,
-) : DetailTransport {
+) : HttpChunkedTransport("$BASE/uploads", connectTimeoutMillis, readTimeoutMillis), DetailTransport {
     override fun putWhole(credentials: HubCredentials, runId: String, sha256: String, bytes: ByteArray): HttpReply =
-        hubRequest(credentials, "PUT", "$BASE/${encode(runId)}", "application/octet-stream", mapOf("X-Content-SHA256" to sha256), bytes, connectTimeoutMillis, readTimeoutMillis)
-
-    override fun startUpload(credentials: HubCredentials, body: String): HttpReply =
-        hubRequest(credentials, "POST", "$BASE/uploads", "application/json; charset=utf-8", emptyMap(), body.encodeToByteArray(), connectTimeoutMillis, readTimeoutMillis)
-
-    override fun putChunk(credentials: HubCredentials, uploadId: String, index: Int, bytes: ByteArray): HttpReply =
-        hubRequest(credentials, "PUT", "$BASE/uploads/${encode(uploadId)}/chunks/$index", "application/octet-stream", emptyMap(), bytes, connectTimeoutMillis, readTimeoutMillis)
-
-    override fun complete(credentials: HubCredentials, uploadId: String): HttpReply =
-        hubRequest(credentials, "POST", "$BASE/uploads/${encode(uploadId)}/complete", "application/json", emptyMap(), ByteArray(0), connectTimeoutMillis, readTimeoutMillis)
-
-    /** An id the hub chose goes into the path as one segment, whatever characters it holds. */
-    private fun encode(segment: String) = java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+        hubRequest(credentials, "PUT", "$BASE/${java.net.URLEncoder.encode(runId, "UTF-8").replace("+", "%20")}", "application/octet-stream", mapOf("X-Content-SHA256" to sha256), bytes, connectTimeoutMillis, readTimeoutMillis)
 
     private companion object {
         const val BASE = "/sync/v1/run-details"
