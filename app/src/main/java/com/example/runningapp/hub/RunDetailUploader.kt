@@ -1,9 +1,11 @@
 package com.example.runningapp.hub
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -47,7 +49,8 @@ enum class DetailOutcome {
  * simply made again at the next one, resuming from the chunks the hub reports having.
  *
  * Each request is bounded by [callDeadlineMillis] and by the caller's [upload] deadline, whatever the
- * hub does: when the time is up the call returns and a late answer is dropped.
+ * hub does: when the time is up, or the caller is cancelled, the request's connection is closed and the
+ * call returns once the request has finished (or after a short grace), and a late answer is dropped.
  */
 class RunDetailUploader(
     private val transport: DetailTransport,
@@ -118,15 +121,34 @@ class RunDetailUploader(
         val left = TimeUnit.NANOSECONDS.toMillis(stopAt - System.nanoTime())
         if (left <= 0) return DetailReply.RetryLater
         val limit = minOf(left, callDeadlineMillis)
-        val reply = runInterruptible(Dispatchers.IO) {
-            val pending = executor.submit(Callable(request))
+        val abort = RequestAbort()
+        val finished = CountDownLatch(1)
+        val pending = executor.submit<HttpReply> {
+            RequestAbort.current.set(abort)
             try {
-                pending.get(limit, TimeUnit.MILLISECONDS)
-            } catch (e: TimeoutException) {
+                request()
+            } finally {
+                RequestAbort.current.remove()
+                finished.countDown()
+            }
+        }
+        val reply = try {
+            runInterruptible(Dispatchers.IO) {
+                try {
+                    pending.get(limit, TimeUnit.MILLISECONDS)
+                } catch (e: TimeoutException) {
+                    null
+                } catch (e: ExecutionException) {
+                    if (e.cause is IOException) null else throw (e.cause ?: e)
+                }
+            }
+        } finally {
+            // Timed out or cancelled: close the connection and wait for the request's thread, so no
+            // dropped request can still be writing to the hub once this call (and the sync) has let go.
+            if (finished.count > 0) {
+                abort.abort()
                 pending.cancel(true)
-                null
-            } catch (e: ExecutionException) {
-                if (e.cause is IOException) null else throw (e.cause ?: e)
+                withContext(NonCancellable + Dispatchers.IO) { finished.await(ABORT_GRACE_MILLIS, TimeUnit.MILLISECONDS) }
             }
         } ?: return DetailReply.RetryLater
         return readDetailReply(kind, reply)
@@ -135,9 +157,35 @@ class RunDetailUploader(
     private companion object {
         const val CALL_DEADLINE_MILLIS = 5 * 60_000L
         const val MAX_STARTS = 3
+
+        /** How long a dropped request's thread gets to finish once its connection is closed. */
+        const val ABORT_GRACE_MILLIS = 5_000L
         const val MAX_COMPLETE_ROUNDS = 3
 
         /** Runs the blocking requests, so a hub that never answers cannot hold the caller past its deadline. */
         val executor = Executors.newCachedThreadPool { runnable -> Thread(runnable, "hub-detail-call").apply { isDaemon = true } }
+    }
+}
+
+/**
+ * Lets a timed hub call close the connection its request opened on another thread. [hubRequest] registers
+ * its connection with the [current] one; [abort] closes it, at once or as soon as it is registered.
+ */
+internal class RequestAbort {
+    private var aborted = false
+    private var action: (() -> Unit)? = null
+
+    fun register(onAbort: () -> Unit) {
+        val now = synchronized(this) { if (!aborted) action = onAbort; aborted }
+        if (now) onAbort()
+    }
+
+    fun abort() {
+        val run = synchronized(this) { aborted = true; action.also { action = null } }
+        run?.invoke()
+    }
+
+    companion object {
+        val current = ThreadLocal<RequestAbort?>()
     }
 }
