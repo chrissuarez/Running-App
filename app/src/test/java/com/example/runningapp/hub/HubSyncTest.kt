@@ -23,7 +23,13 @@ class InMemoryLedger : SyncLedger {
     override fun acknowledge(acks: Map<String, Long>) { this.acks.putAll(acks) }
     override fun setAside() = aside.toMap()
     override fun putAside(id: String, lastChanged: Long) { aside[id] = lastChanged }
-    override fun forgetAll(owner: String) { acks.clear(); aside.clear(); ownerAddress = owner }
+    val detailAcks = mutableMapOf<String, Long>()
+    val detailAside = mutableMapOf<String, Long>()
+    override fun detailAcked() = detailAcks.toMap()
+    override fun acknowledgeDetail(id: String, lastChanged: Long) { detailAcks[id] = lastChanged }
+    override fun detailSetAside() = detailAside.toMap()
+    override fun putDetailAside(id: String, lastChanged: Long) { detailAside[id] = lastChanged }
+    override fun forgetAll(owner: String) { acks.clear(); aside.clear(); detailAcks.clear(); detailAside.clear(); ownerAddress = owner }
     override fun owner() = ownerAddress
     override fun problem() = lastProblem
     override fun saveProblem(problem: String?, with: String) { lastProblem = problem?.let { it to with } }

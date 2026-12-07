@@ -1,5 +1,6 @@
 package com.example.runningapp.hub
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /** Sends one batch (the JSON body) to the hub's push endpoint. Throws [IOException] when no answer came. */
 fun interface PushTransport {
@@ -29,12 +31,37 @@ interface SyncLedger {
     fun setAside(): Map<String, Long>
     fun putAside(id: String, lastChanged: Long)
 
+    /** Run id (lower case) to the last-changed time whose detail file the hub stored. */
+    fun detailAcked(): Map<String, Long>
+    fun acknowledgeDetail(id: String, lastChanged: Long)
+
+    /** Run id (lower case) to the last-changed time whose detail file the hub refused. */
+    fun detailSetAside(): Map<String, Long>
+    fun putDetailAside(id: String, lastChanged: Long)
+
     /** Forgets every acknowledgement and set-aside Run, and records [owner] as the hub they now belong to. */
     fun forgetAll(owner: String)
     fun owner(): String?
 
     fun problem(): Pair<String, String>?
     fun saveProblem(problem: String?, with: String)
+}
+
+/** Opens the detail file of a Run as it is now, or null when there is nothing to send (the Run is gone). Throws when it cannot be made. */
+fun interface RunDetailSource {
+    suspend fun open(record: HubRecord): DetailPayload?
+}
+
+/** What uploading Run detail files needs: where the files come from, how they go, and how long one attempt may take. */
+class DetailSync(
+    val source: RunDetailSource,
+    val uploader: RunDetailUploader,
+    val deadlineMillis: Long = DEADLINE_MILLIS,
+) {
+    companion object {
+        /** Under the ten minutes WorkManager gives a background job; what is left goes at the next attempt. */
+        const val DEADLINE_MILLIS = 9 * 60_000L
+    }
 }
 
 /** How one [HubSync.run] ended. */
@@ -57,6 +84,11 @@ data class SyncStatus(val waiting: Int, val problem: SyncProblem?, val setAside:
  * until different ones are saved. A refused Run is set aside until it changes or the hub address does;
  * the rest of its batch is sent again in the same run. Acknowledgements belong to one hub address: a
  * different address makes every Run waiting.
+ *
+ * After the summaries, each Run's detail file goes up too (#566, [details]): a Run is waiting for it until
+ * the hub stores the file at the Run's current last-changed time, so an edit (which moves that time)
+ * sends it again and a failed upload simply stays waiting for the next attempt. The time acknowledged is
+ * the one the upload began with, so an edit made while it was in flight leaves the Run waiting.
  */
 class HubSync(
     private val credentials: () -> HubCredentials?,
@@ -64,6 +96,7 @@ class HubSync(
     private val ledger: SyncLedger,
     private val transport: PushTransport,
     private val batchSize: Int = BATCH_SIZE,
+    private val details: DetailSync? = null,
 ) {
     private val running = Mutex()
     private val ledgerLock = Mutex()
@@ -84,6 +117,11 @@ class HubSync(
         val hub = credentials() ?: return SyncRun.NotSetUp
         if (ledger.problem() == SyncProblem.SignInFailed.name to fingerprint(hub)) return SyncRun.SignInFailed
         ownedBy(hub)
+        val summaries = pushSummaries(hub)
+        return if (summaries == SyncRun.Done) pushDetails(hub) else summaries
+    }
+
+    private suspend fun pushSummaries(hub: HubCredentials): SyncRun {
         var size = batchSize
         var setAside = 0
         while (true) {
@@ -129,6 +167,48 @@ class HubSync(
         }
     }
 
+    /**
+     * Uploads the detail file of every finished Run the hub does not hold at its current last-changed time,
+     * newest first, until [DetailSync.deadlineMillis] is spent. A hub or network that is not answering
+     * ends the attempt with the rest still waiting; a Run that alone goes wrong is skipped, and the others go on.
+     */
+    private suspend fun pushDetails(hub: HubCredentials): SyncRun {
+        val sync = details ?: return SyncRun.Done
+        val stopAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(sync.deadlineMillis)
+        for (record in waitingDetails().sortedByDescending { it.lastChanged }) {
+            if (System.nanoTime() >= stopAt) return SyncRun.RetryLater
+            val outcome = try {
+                val payload = sync.source.open(record)
+                if (payload == null) null else payload.use { sync.uploader.upload(hub, record.id, it, stopAt) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DetailOutcome.RunFailed // a file that cannot be made or read costs this Run only
+            }
+            when (outcome) {
+                null, DetailOutcome.RunFailed -> Unit
+                DetailOutcome.Stored ->
+                    if (!fromSavedHub(hub) { ledger.acknowledgeDetail(record.id.lowercase(), record.lastChanged) }) return SyncRun.RetryLater
+                DetailOutcome.Refused ->
+                    if (!fromSavedHub(hub) { ledger.putDetailAside(record.id.lowercase(), record.lastChanged) }) return SyncRun.RetryLater
+                DetailOutcome.RetryLater -> return SyncRun.RetryLater
+                DetailOutcome.SignInFailed -> return stop(SyncProblem.SignInFailed, hub, SyncRun.SignInFailed)
+                DetailOutcome.HubTooOld -> return stop(SyncProblem.HubTooOld, hub, SyncRun.HubTooOld)
+            }
+        }
+        return SyncRun.Done
+    }
+
+    /** The finished Runs whose detail file the hub neither holds nor refused at their current last-changed time. */
+    private suspend fun waitingDetails(): List<HubRecord> {
+        val acked = ledger.detailAcked()
+        val aside = ledger.detailSetAside()
+        return newestPerRun(records()).filter { record ->
+            val id = record.id.lowercase()
+            !record.deleted && acked[id] != record.lastChanged && aside[id] != record.lastChanged
+        }
+    }
+
     /** The Runs to send: neither acknowledged nor set aside at their current last-changed time. */
     private suspend fun waiting(): List<HubRecord> {
         val acked = ledger.acked()
@@ -152,8 +232,14 @@ class HubSync(
         val all = newestPerRun(records())
         val acked = ledger.acked()
         val aside = ledger.setAside()
-        val setAside = all.count { aside[it.id.lowercase()] == it.lastChanged && acked[it.id.lowercase()] != it.lastChanged }
-        val waiting = all.count { acked[it.id.lowercase()] != it.lastChanged && aside[it.id.lowercase()] != it.lastChanged }
+        val detailAcked = ledger.detailAcked()
+        val detailAside = ledger.detailSetAside()
+        fun HubRecord.summaryWaiting() = acked[id.lowercase()] != lastChanged && aside[id.lowercase()] != lastChanged
+        fun HubRecord.summaryRefused() = aside[id.lowercase()] == lastChanged && acked[id.lowercase()] != lastChanged
+        fun HubRecord.detailWaiting() = details != null && !deleted && detailAcked[id.lowercase()] != lastChanged && detailAside[id.lowercase()] != lastChanged
+        fun HubRecord.detailRefused() = details != null && !deleted && detailAside[id.lowercase()] == lastChanged && detailAcked[id.lowercase()] != lastChanged
+        val setAside = all.count { it.summaryRefused() || it.detailRefused() }
+        val waiting = all.count { it.summaryWaiting() || it.detailWaiting() }
         val hub = saved ?: return SyncStatus(waiting, SyncProblem.NotSetUp, setAside)
         val (name, with) = ledger.problem() ?: return SyncStatus(waiting, null, setAside)
         val problem = SyncProblem.entries.firstOrNull { it.name == name }?.takeIf { with == fingerprint(hub) }

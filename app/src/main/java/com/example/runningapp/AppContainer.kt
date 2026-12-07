@@ -280,7 +280,7 @@ class AppContainer(context: Context) {
 
     /**
      * Sends Run summaries to the Home hub (#564): every Run in history and every deleted Run's
-     * tombstone. A Run still being recorded (no end yet) waits until it is finished.
+     * tombstone, then each finished Run's detail file (#566). A Run still being recorded (no end yet) waits until it is finished.
      */
     val hubSync: com.example.runningapp.hub.HubSync by lazy {
         com.example.runningapp.hub.HubSync(
@@ -295,6 +295,15 @@ class AppContainer(context: Context) {
             },
             ledger = com.example.runningapp.hub.PrefsSyncLedger(appContext),
             transport = com.example.runningapp.hub.HttpPushTransport(),
+            // Each finished Run's detail file (#566): the Garmin .fit the Run's page already shares.
+            details = com.example.runningapp.hub.DetailSync(
+                source = com.example.runningapp.hub.RunDetailFiles(
+                    session = { runId -> database.sessionDao().getSessionByRunId(runId) },
+                    repository = sessionRepository,
+                    directory = java.io.File(appContext.cacheDir, "hub-detail"),
+                ),
+                uploader = com.example.runningapp.hub.RunDetailUploader(com.example.runningapp.hub.HttpDetailTransport()),
+            ),
         )
     }
 

@@ -1079,6 +1079,10 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE id = :sessionId")
     suspend fun getSessionById(sessionId: Long): RunnerSession?
 
+    /** A Run by its permanent id, exactly as stored. */
+    @Query("SELECT * FROM sessions WHERE runId = :runId LIMIT 1")
+    suspend fun getSessionByRunId(runId: String): RunnerSession?
+
     /**
      * Runs left unfinished by a previous process, oldest first (#192).
      *
