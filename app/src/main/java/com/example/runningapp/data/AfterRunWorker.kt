@@ -59,6 +59,8 @@ class AfterRunWorker(
             Log.w(TAG, "After-run work for $runRowId failed", e)
             false
         }
+        // The finished Run, its weather now in, goes to the Home hub (#564).
+        com.example.runningapp.hub.HubSyncSchedule.now(applicationContext)
         return when {
             published -> Result.success()
             // Storage full, MediaStore unreachable, the database locked by a restore — all of them

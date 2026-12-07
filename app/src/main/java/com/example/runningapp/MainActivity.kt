@@ -293,6 +293,10 @@ class MainActivity : ComponentActivity() {
         // the first time, or after the runner has cleared the app's data.
         MonthlyArchiveWorker.schedule(this)
 
+        // Runs go to the Home hub when the app opens and once a day (#564); both wait for a network.
+        com.example.runningapp.hub.HubSyncSchedule.now(this)
+        com.example.runningapp.hub.HubSyncSchedule.daily(this)
+
         setContent {
             RunningAppTheme {
                 Surface(
@@ -913,6 +917,9 @@ class MainActivity : ComponentActivity() {
                                 exportingHistory = exportingHistory,
                                 historyExportResult = historyExportOutcome?.let(::historyExportMessage),
                                 onExportHistory = historyExportViewModel::export,
+                                homeHub = {
+                                    com.example.runningapp.hub.HubSyncSettings(appContainer.hubSync, appContainer.hubCredentials)
+                                },
                                 onDownloadOfflineMap = {
                                     val locationPermissions = arrayOf(
                                         Manifest.permission.ACCESS_FINE_LOCATION,
