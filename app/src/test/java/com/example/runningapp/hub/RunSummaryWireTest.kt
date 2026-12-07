@@ -72,6 +72,16 @@ class RunSummaryWireTest {
     }
 
     @Test
+    fun `a transient status with an HTML error page is retried, not read as a sign-in failure`() {
+        for (status in listOf(408, 429, 500, 502, 503, 504)) {
+            assertEquals(PushReply.RetryLater, readReply(HttpReply(status, "text/html", "<html>Bad gateway</html>")))
+            assertEquals(PushReply.RetryLater, readReply(HttpReply(status, null, "<!DOCTYPE html><title>down</title>")))
+        }
+        assertEquals(PushReply.SignInFailed, readReply(HttpReply(401, "text/html", "<html>login</html>")))
+        assertEquals(PushReply.SignInFailed, readReply(HttpReply(403, "text/html", "<html>denied</html>")))
+    }
+
+    @Test
     fun `credentials are read from the pasted Cloudflare lines`() {
         val read = credentialsInput("hub.example.com/", "CF-Access-Client-Id: abc.access\nCF-Access-Client-Secret: s3cret")
         assertEquals(CredentialsInput.Ok(HubCredentials("https://hub.example.com", "abc.access", "s3cret")), read)
