@@ -21,12 +21,16 @@ class HubSyncArchiveTest {
     private val opened = mutableListOf<BytesPayload>()
     private var runs = emptyList<HubRecord>()
     private var latestThrows = false
+    private var unfinished = false
     private var openThrows = false
     private var onOpen: () -> Unit = {}
 
     private val source = object : ArchiveSource {
         override suspend fun latest(): ArchiveFile? { if (latestThrows) throw IOException("folder gone"); return newest }
-        override suspend fun open(file: ArchiveFile): DetailPayload? {
+        val done = mutableListOf<String>()
+        override fun done(file: ArchiveFile) { done += file.name }
+        override suspend fun open(file: ArchiveFile, stopAt: Long): DetailPayload? {
+            if (unfinished) throw StagingUnfinished()
             onOpen()
             if (openThrows) throw SecurityException("grant revoked")
             return bytes[file.name]?.let { BytesPayload(it).also(opened::add) }
@@ -101,6 +105,18 @@ class HubSyncArchiveTest {
         archiveHub.calls.clear()
         sync.run()
         assertTrue(archiveHub.calls.isEmpty())
+    }
+
+    @Test
+    fun `an Archive still being staged waits for the next attempt, and a stored one is released`() = runBlocking {
+        val sync = sync()
+        unfinished = true
+        assertEquals(SyncRun.RetryLater, sync.run())
+        assertNull(ledger.lastProblem)
+        assertTrue(source.done.isEmpty())
+        unfinished = false
+        assertEquals(SyncRun.Done, sync.run())
+        assertEquals(listOf("running-app-archive-2026-11-30-071200.zip"), source.done)
     }
 
     @Test
