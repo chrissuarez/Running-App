@@ -51,6 +51,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.runningapp.data.isFinished
+import com.example.runningapp.hub.toHubRecord
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -264,9 +266,36 @@ class AppContainer(context: Context) {
     // After a change to history, re-snapshot it to Downloads so a later Clear-storage restore can't
     // bring back what the change took away. File IO, so keep it off the caller's (main) thread.
     private val refreshHistoryBackup: suspend () -> Unit = {
+        // History changed (a Run finished, deleted, marked a Walk): the hub hears of it too (#564).
+        com.example.runningapp.hub.HubSyncSchedule.now(appContext)
         withContext(Dispatchers.IO) {
             DatabaseBackupManager.backup(appContext, database)
         }
+    }
+
+    /** Where the hub address and the app's service token are kept; the secret sealed by the Keystore (#564). */
+    val hubCredentials: com.example.runningapp.hub.CredentialStore by lazy {
+        com.example.runningapp.hub.CredentialStore(appContext, com.example.runningapp.hub.KeystoreSecretBox())
+    }
+
+    /**
+     * Sends Run summaries to the Home hub (#564): every Run in history and every deleted Run's
+     * tombstone. A Run still being recorded (no end yet) waits until it is finished.
+     */
+    val hubSync: com.example.runningapp.hub.HubSync by lazy {
+        com.example.runningapp.hub.HubSync(
+            credentials = hubCredentials::load,
+            records = {
+                withContext(Dispatchers.IO) {
+                    val zone = java.time.ZoneId.systemDefault()
+                    val dao = database.sessionDao()
+                    dao.getAllSessions().filter { it.isFinished() }.map { it.toHubRecord(zone) } +
+                        dao.getTombstones().map { it.toHubRecord(zone) }
+                }
+            },
+            ledger = com.example.runningapp.hub.PrefsSyncLedger(appContext),
+            transport = com.example.runningapp.hub.HttpPushTransport(),
+        )
     }
 
     /**

@@ -144,6 +144,8 @@ fun SettingsScreen(
     historyExportResult: String?,
     /** Saves the whole running history as one file in Downloads, for the laptop backtest (#568). */
     onExportHistory: () -> Unit,
+    /** The Home hub section (#564): backup line, credentials, "Send everything again". */
+    homeHub: @Composable () -> Unit = {},
     onBack: () -> Unit
 ) {
     var showTargetZonePicker by remember { mutableStateOf(false) }
@@ -376,6 +378,10 @@ fun SettingsScreen(
                 value = null,
                 onClick = { if (!exportingHistory) onExportHistory() }
             )
+
+            Spacer(modifier = Modifier.height(RunningUiTokens.SectionSpacing))
+            SettingsSectionHeader("Home hub")
+            homeHub()
 
             Spacer(modifier = Modifier.height(RunningUiTokens.SectionSpacing))
             SettingsSectionHeader("Advanced")
