@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /** Sends one batch (the JSON body) to the hub's push endpoint. Throws [IOException] when no answer came. */
@@ -46,6 +47,10 @@ interface SyncLedger {
     /** Archive file name to the size the hub refused. */
     fun archiveSetAside(): Map<String, Long>
     fun putArchiveAside(name: String, size: Long)
+
+    /** The run of failed attempts ("try again later", no progress) so far, or null. Not a secret. */
+    fun retryStreak(): RetryStreak?
+    fun saveRetryStreak(streak: RetryStreak?)
 
     /** Forgets every acknowledgement and set-aside Run, and records [owner] as the hub they now belong to. */
     fun forgetAll(owner: String)
@@ -88,7 +93,7 @@ enum class SyncRun { Done, NotSetUp, SignInFailed, HubTooOld, Refused, RetryLate
 enum class SyncProblem { NotSetUp, SignInFailed, HubTooOld, Refused }
 
 /** What the indicator shows: Runs waiting, what stops sending if anything, and Runs the hub refused. */
-data class SyncStatus(val waiting: Int, val problem: SyncProblem?, val setAside: Int)
+data class SyncStatus(val waiting: Int, val problem: SyncProblem?, val setAside: Int, val hint: String? = null)
 
 /**
  * The Running app's push of Run summaries to the Home hub (#564), the Gym app's sync client cut to one
@@ -118,6 +123,8 @@ class HubSync(
     private val batchSize: Int = BATCH_SIZE,
     private val details: DetailSync? = null,
     private val archives: ArchiveSync? = null,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) {
     private val running = Mutex()
     private val ledgerLock = Mutex()
@@ -126,11 +133,30 @@ class HubSync(
     /** Counts finished runs, so a screen can read [status] again after one ends in the background. */
     val runs: StateFlow<Int> = finishedRuns
 
+    /** What this attempt met, for the streak of failed attempts ([RetryStreak]); only [run] touches it, one at a time. */
+    private var progressed = false
+    private var retryReason: String? = null
+
     suspend fun run(): SyncRun = running.withLock {
+        progressed = false
+        retryReason = null
         try {
-            push()
+            push().also(::recordAttempt)
         } finally {
             finishedRuns.update { it + 1 }
+        }
+    }
+
+    /**
+     * Keeps the streak of failed attempts: an attempt that ended in "try again later" because the hub or the network
+     * failed adds to it; one that got something acknowledged, or finished, clears it. One that only ran out of time,
+     * or stopped for another reason, leaves it as it was. Never changes what the next attempt does.
+     */
+    private fun recordAttempt(result: SyncRun) {
+        val reason = retryReason
+        when {
+            result == SyncRun.Done || progressed -> if (ledger.retryStreak() != null) ledger.saveRetryStreak(null)
+            result == SyncRun.RetryLater && reason != null -> ledger.saveRetryStreak(ledger.retryStreak().afterRetryLater(reason, now()))
         }
     }
 
@@ -158,6 +184,7 @@ class HubSync(
             val reply = try {
                 withContext(Dispatchers.IO) { transport.push(hub, pushBody(batch)) }
             } catch (e: IOException) {
+                retryReason = NO_CONNECTION
                 return SyncRun.RetryLater
             }
             when (val read = readReply(reply)) {
@@ -168,8 +195,9 @@ class HubSync(
                         sent[id.lowercase()]?.takeIf { it.lastChanged == at.toEpochMilli() }?.let { id.lowercase() to it.lastChanged }
                     }.toMap()
                     // A hub that acknowledges none of a batch would be sent the same batch forever.
-                    if (acks.isEmpty()) return SyncRun.RetryLater
+                    if (acks.isEmpty()) { retryReason = UNEXPECTED_REPLY; return SyncRun.RetryLater }
                     if (!fromSavedHub(hub) { ledger.acknowledge(acks) }) return SyncRun.RetryLater
+                    progressed = true
                     ledger.saveProblem(null, fingerprint(hub))
                 }
                 is PushReply.Refused -> {
@@ -187,7 +215,7 @@ class HubSync(
                 }
                 PushReply.SignInFailed -> return stop(SyncProblem.SignInFailed, hub, SyncRun.SignInFailed)
                 PushReply.HubTooOld -> return stop(SyncProblem.HubTooOld, hub, SyncRun.HubTooOld)
-                PushReply.RetryLater -> return SyncRun.RetryLater
+                PushReply.RetryLater -> { retryReason = retryReasonFor(reply.status); return SyncRun.RetryLater }
             }
         }
     }
@@ -211,11 +239,13 @@ class HubSync(
             }
             when (outcome) {
                 null, DetailOutcome.RunFailed -> Unit
-                DetailOutcome.Stored ->
+                DetailOutcome.Stored -> {
                     if (!fromSavedHub(hub) { ledger.acknowledgeDetail(record.id.lowercase(), record.lastChanged) }) return SyncRun.RetryLater
+                    progressed = true
+                }
                 DetailOutcome.Refused ->
                     if (!fromSavedHub(hub) { ledger.putDetailAside(record.id.lowercase(), record.lastChanged) }) return SyncRun.RetryLater
-                DetailOutcome.RetryLater -> return SyncRun.RetryLater
+                DetailOutcome.RetryLater -> { noteUploadRetry(sync.uploader.lastRetryReason, stopAt); return SyncRun.RetryLater }
                 DetailOutcome.SignInFailed -> return stop(SyncProblem.SignInFailed, hub, SyncRun.SignInFailed)
                 DetailOutcome.HubTooOld -> return stop(SyncProblem.HubTooOld, hub, SyncRun.HubTooOld)
             }
@@ -255,6 +285,7 @@ class HubSync(
             null, DetailOutcome.RunFailed -> SyncRun.Done
             DetailOutcome.Stored -> {
                 val saved = fromSavedHub(hub) { ledger.acknowledgeArchive(file.name, size) }
+                if (saved) progressed = true
                 runCatching { sync.source.done(file) }
                 if (saved) SyncRun.Done else SyncRun.RetryLater
             }
@@ -263,10 +294,15 @@ class HubSync(
                 runCatching { sync.source.done(file) }
                 if (saved) SyncRun.Done else SyncRun.RetryLater
             }
-            DetailOutcome.RetryLater -> SyncRun.RetryLater
+            DetailOutcome.RetryLater -> { noteUploadRetry(sync.uploader.lastRetryReason, stopAt); SyncRun.RetryLater }
             DetailOutcome.SignInFailed -> stop(SyncProblem.SignInFailed, hub, SyncRun.SignInFailed)
             DetailOutcome.HubTooOld -> stop(SyncProblem.HubTooOld, hub, SyncRun.HubTooOld)
         }
+    }
+
+    /** An upload that ended in "try again later" is the hub's fault unless the attempt's own time was up. */
+    private fun noteUploadRetry(reason: String?, stopAt: Long) {
+        if (System.nanoTime() < stopAt) retryReason = reason ?: UNEXPECTED_REPLY
     }
 
     /** The finished Runs whose detail file the hub neither holds nor refused at their current last-changed time. */
@@ -311,9 +347,10 @@ class HubSync(
         val setAside = all.count { it.summaryRefused() || it.detailRefused() }
         val waiting = all.count { it.summaryWaiting() || it.detailWaiting() }
         val hub = saved ?: return SyncStatus(waiting, SyncProblem.NotSetUp, setAside)
-        val (name, with) = ledger.problem() ?: return SyncStatus(waiting, null, setAside)
+        val hint = failingHint(ledger.retryStreak(), now(), zone)
+        val (name, with) = ledger.problem() ?: return SyncStatus(waiting, null, setAside, hint)
         val problem = SyncProblem.entries.firstOrNull { it.name == name }?.takeIf { with == fingerprint(hub) }
-        return SyncStatus(waiting, problem, setAside)
+        return SyncStatus(waiting, problem, setAside, hint.takeIf { problem == null })
     }
 
     private suspend fun ownedBy(hub: HubCredentials) = ledgerLock.withLock {
@@ -355,14 +392,14 @@ class HubSync(
 
 /**
  * The indicator's line: "All backed up ✓" when nothing waits, else "N Runs waiting"; Runs the hub refused
- * follow, and a problem leads.
+ * follow, and a problem leads. When the hub keeps failing ([failingHint]) its hint closes the text on a line of its own.
  */
 fun syncStatusText(status: SyncStatus): String {
     val waiting = status.waiting.takeIf { it > 0 }?.let { "$it ${if (it == 1) "Run" else "Runs"} waiting" }
     val refused = status.setAside.takeIf { it > 0 }?.let { "$it ${if (it == 1) "Run" else "Runs"} the hub refused" }
     val details = listOfNotNull(waiting, refused).joinToString(" · ").ifEmpty { null }
     val problem = when (status.problem) {
-        null -> return details ?: "All backed up ✓"
+        null -> return listOfNotNull(details ?: "All backed up ✓".takeIf { status.hint == null }, status.hint).joinToString("\n")
         SyncProblem.NotSetUp -> "Hub backup off: add the hub below"
         SyncProblem.SignInFailed -> "Backup paused: hub sign-in failed"
         SyncProblem.HubTooOld -> "Backup paused: update the hub"
