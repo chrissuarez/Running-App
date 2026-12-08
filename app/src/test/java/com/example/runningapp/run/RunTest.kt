@@ -1021,6 +1021,32 @@ class RunPhaseTest {
     }
 
     @Test
+    fun `a stop switches simulation off, whether the Run is saved or discarded after it`() {
+        // The Simulate button on the start screen reads the service's simulation switch, which a
+        // stop never cleared, so it stayed on "Stop Sim" and the next Run was a Simulation Run by
+        // accident (#588). One effect from the one choke point, so every way a Run ends carries it.
+        val driver = Driver()
+        driver.start()
+        driver.advance(5)
+
+        val effects = driver.stop()
+
+        assertEquals(1, effects.count<RunEffect.EndSimulation>())
+    }
+
+    @Test
+    fun `the cool down completing switches simulation off`() {
+        val driver = Driver()
+        driver.start()
+        driver.advance(60)
+        driver.skipPhase()
+
+        val effects = driver.advance(30)
+
+        assertEquals(1, effects.count<RunEffect.EndSimulation>())
+    }
+
+    @Test
     fun `the cool down ending finalizes with the run's own totals`() {
         val driver = Driver()
         driver.start()
@@ -1462,6 +1488,7 @@ class RunTotalsTest {
             listOf(
                 RunEffect.StopGps,
                 RunEffect.ReleaseStrap,
+                RunEffect.EndSimulation,
                 RunEffect.FinalizeRun(7L, driver.totalsOf(durationSeconds = 5)),
             ),
             effects,

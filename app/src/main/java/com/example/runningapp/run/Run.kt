@@ -1027,6 +1027,7 @@ object Run {
         return RunOutcome(
             finalized.state.copy(lifecycle = stopped),
             saved.effects + closed.effects + RunEffect.StopGps + RunEffect.ReleaseStrap +
+                RunEffect.EndSimulation +
                 finalized.effects,
         )
     }

@@ -242,5 +242,16 @@ sealed interface RunEffect {
      * Symmetric with [StopGps]: the Run does not own the strap, it signals that it is done with it.
      */
     data object ReleaseStrap : RunEffect
+
+    /**
+     * Switch the simulated Strap off: the Run that was using it has ended (#588).
+     *
+     * Emitted whenever the Run finishes, saved or discarded afterwards, and by whichever way it
+     * ends, so the Simulate button goes back to "Simulate" and the next Run is a real one unless
+     * the runner presses it again. Emitted by every finish rather than only a Simulation Run's,
+     * because Simulate can be pressed mid-Run and the Run's own mark was pinned at START. The Run's
+     * mark is not touched: `isSimulationRun` is written to its row at START and stays as it was.
+     */
+    data object EndSimulation : RunEffect
 }
 

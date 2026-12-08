@@ -969,6 +969,8 @@ class HrForegroundService : Service() {
             RunEffect.StartGps -> startGps()
             RunEffect.StopGps -> stopGps()
             RunEffect.ReleaseStrap -> releaseStrapAndTimer()
+            // The Run has ended, so its simulated Strap goes with it (#588).
+            RunEffect.EndSimulation -> setSimulationEnabled(false)
         }
     }
 
@@ -2743,8 +2745,8 @@ class HrForegroundService : Service() {
 
         // No promotion here. Simulation is not a reason to hold one — the Run it starts is, and
         // that Run earns it below. Promoting for simulation itself would strand the notification
-        // and wake lock after every simulated run, because isSimulationEnabled is never cleared
-        // by STOP.
+        // and wake lock after every simulated run, were isSimulationEnabled left on by a STOP; it is
+        // cleared by the Run's own [RunEffect.EndSimulation] (#588).
         if (_hrState.value.lifecycle.isLive) {
             // A Run is already going; it simply gains a simulated Strap.
             return false
