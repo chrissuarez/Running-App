@@ -6,14 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClientSecretShapeTest {
-    private val good = "0123456789abcdef".repeat(4)
+    /** The shape Cloudflare issued for the real hub tokens: 54 letters and digits. */
+    private val good = "Ab3Cd5Ef7Gh9".repeat(4) + "Jk2Mn4"
 
     private fun paste(secret: String) = "CF-Access-Client-Id: abc.access\nCF-Access-Client-Secret: $secret"
 
     @Test
-    fun `64 hex characters is the right shape`() {
+    fun `54 letters and digits is the right shape`() {
+        assertEquals(54, good.length)
         assertTrue(looksLikeClientSecret(good))
-        assertTrue(looksLikeClientSecret(good.uppercase()))
+    }
+
+    @Test
+    fun `the 64 hex character shape is also accepted`() {
+        assertTrue(looksLikeClientSecret("0123456789abcdef".repeat(4)))
     }
 
     @Test
@@ -24,9 +30,10 @@ class ClientSecretShapeTest {
     }
 
     @Test
-    fun `a character outside hex is the wrong shape`() {
-        assertFalse(looksLikeClientSecret(good.dropLast(1) + "g"))
+    fun `a character that is not a letter or digit is the wrong shape`() {
         assertFalse(looksLikeClientSecret(good.dropLast(1) + "-"))
+        assertFalse(looksLikeClientSecret(good.dropLast(1) + "."))
+        assertFalse(looksLikeClientSecret(good.dropLast(1) + "​"))
     }
 
     @Test

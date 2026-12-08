@@ -49,13 +49,15 @@ fun credentialsInput(address: String, token: String): CredentialsInput {
 }
 
 /**
- * A Cloudflare Access service-token client secret is 64 hexadecimal characters. Anything else (a stray
- * character from the paste, a cut-off copy) cannot sign in, so it is refused before saving or sending.
- * The pasted text is already split on whitespace by [credentialsInput], so only the shape is checked here.
+ * A Cloudflare Access service-token client secret is a fixed-length run of ASCII letters and digits: the
+ * hub's real tokens are 54 long, and 64 (Cloudflare's hex form) is accepted too so a new token is not locked
+ * out. Anything else (a stray character from the paste, a cut-off copy) cannot sign in, so it is refused
+ * before saving or sending. The pasted text is already split on whitespace by [credentialsInput], so only
+ * the shape is checked here.
  */
 internal fun looksLikeClientSecret(secret: String): Boolean = CLIENT_SECRET_SHAPE.matches(secret)
 
-private val CLIENT_SECRET_SHAPE = Regex("[0-9a-fA-F]{64}")
+private val CLIENT_SECRET_SHAPE = Regex("[0-9A-Za-z]{54}|[0-9A-Za-z]{64}")
 
 /** The value after `cf-access-client-<part>` (header, `key=value` or JSON form), or null. */
 private fun tokenPart(text: String, part: String): String? =
