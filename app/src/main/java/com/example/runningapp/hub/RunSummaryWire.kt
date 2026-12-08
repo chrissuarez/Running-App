@@ -13,11 +13,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeParseException
 
 /**
- * The push format version this app writes (stronger docs/hub-sync-v1.md). 3 is the version that
- * brought the Run summary; every later hub still takes it, and a Run summary has no field from a
- * later version, so the app does not have to wait for a hub update to keep backing up.
+ * The push format version this app writes (stronger docs/hub-sync-v1.md). 5 is the version that
+ * brought a Run summary's `simulation` mark (#586). A version 5 sender must send `simulation`, and the
+ * hub must already take version 5, or it answers format_version_too_new (the app then waits and retries).
  */
-const val FORMAT_VERSION = 3
+const val FORMAT_VERSION = 5
 
 /** The hub's record type for a Run. */
 const val RUN_SUMMARY = "RunSummary"
@@ -85,6 +85,7 @@ internal fun RunnerSession.summaryFields(zone: ZoneId): Map<String, Any?> = link
     "banded_on_resting_hr" to bandedOnRestingHr,
     "stage_id" to ranUnderStageId,
     "workout_id" to ranUnderWorkoutId,
+    "simulation" to isSimulationRun,
 )
 
 private val wireGson: Gson = GsonBuilder().serializeNulls().disableHtmlEscaping().create()

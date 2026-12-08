@@ -18,7 +18,7 @@ class RunSummaryWireTest {
         "zone2_seconds", "zone3_seconds", "zone4_seconds", "zone5_seconds", "no_data_seconds", "run_mode",
         "run_walk_mode", "walk_breaks_count", "perceived_effort", "note", "start_latitude", "start_longitude",
         "weather_temp_c", "weather_feels_like_c", "weather_humidity_percent", "weather_wind_speed_kmh",
-        "weather_condition_code", "banded_on_max_hr", "banded_on_resting_hr", "stage_id", "workout_id",
+        "weather_condition_code", "banded_on_max_hr", "banded_on_resting_hr", "stage_id", "workout_id", "simulation",
     )
 
     private val run = RunnerSession(
@@ -46,6 +46,28 @@ class RunSummaryWireTest {
         assertEquals("2026-12-07", fields.get("date").asString)
         assertEquals("2400", fields.get("duration_seconds").toString())
         assertEquals("2026-12-06T23:30:00Z", fields.get("start_time").asString)
+    }
+
+    @Test
+    fun `the app sends format version 5, the version that brought simulation`() {
+        assertEquals(5, FORMAT_VERSION)
+    }
+
+    @Test
+    fun `a Run sends its simulation mark, true for a test run and false for a real one`() {
+        fun mark(r: RunnerSession) =
+            sent(r.toHubRecord(ZoneOffset.UTC)).getAsJsonArray("records")[0].asJsonObject
+                .getAsJsonObject("fields").get("simulation")
+        assertEquals(false, mark(run).asBoolean)
+        assertEquals(true, mark(run.copy(isSimulationRun = true)).asBoolean)
+    }
+
+    @Test
+    fun `a tombstone keeps the simulation mark of the Run it replaces`() {
+        val contents = com.google.gson.Gson().toJson(run.copy(isSimulationRun = true))
+        val tomb = RunTombstone(runId = run.runId, sessionId = 1, startTime = 0, endTime = 0, lastChanged = 9, lastContents = contents)
+        val fields = sent(tomb.toHubRecord(ZoneOffset.UTC)).getAsJsonArray("records")[0].asJsonObject.getAsJsonObject("fields")
+        assertEquals(true, fields.get("simulation").asBoolean)
     }
 
     @Test
