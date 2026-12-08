@@ -185,7 +185,7 @@ class ForegroundPromotion(private val host: PromotionHost) {
          * not — finalization runs on detached scopes and needs no foreground (3bd4d3e).
          *
          * Simulation is deliberately absent. It always produces a Run, so the Run covers it — and
-         * because isSimulationEnabled is never cleared by STOP, treating it as a reason of its own
+         * because simulation can be on with no Run live between the switch and the Run it starts, treating it as a reason of its own
          * would re-promote a runless service after every simulated run.
          */
         fun isEarned(lifecycle: RunLifecycle, acquiringStrap: Boolean): Boolean =
