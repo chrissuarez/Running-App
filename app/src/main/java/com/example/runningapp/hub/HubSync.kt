@@ -152,6 +152,16 @@ class HubSync(
      * failed adds to it; one that got something acknowledged, or finished, clears it. One that only ran out of time,
      * or stopped for another reason, leaves it as it was. Never changes what the next attempt does.
      */
+    /**
+     * Something was acknowledged: the hub is taking backups, so the streak ends now, not when the attempt does. An
+     * attempt cancelled after this point (the network went) throws past [recordAttempt], and with no network no later
+     * attempt could clear it.
+     */
+    private fun markProgress() {
+        progressed = true
+        if (ledger.retryStreak() != null) ledger.saveRetryStreak(null)
+    }
+
     private fun recordAttempt(result: SyncRun) {
         val reason = retryReason
         when {
@@ -197,7 +207,7 @@ class HubSync(
                     // A hub that acknowledges none of a batch would be sent the same batch forever.
                     if (acks.isEmpty()) { retryReason = UNEXPECTED_REPLY; return SyncRun.RetryLater }
                     if (!fromSavedHub(hub) { ledger.acknowledge(acks) }) return SyncRun.RetryLater
-                    progressed = true
+                    markProgress()
                     ledger.saveProblem(null, fingerprint(hub))
                 }
                 is PushReply.Refused -> {
@@ -241,7 +251,7 @@ class HubSync(
                 null, DetailOutcome.RunFailed -> Unit
                 DetailOutcome.Stored -> {
                     if (!fromSavedHub(hub) { ledger.acknowledgeDetail(record.id.lowercase(), record.lastChanged) }) return SyncRun.RetryLater
-                    progressed = true
+                    markProgress()
                 }
                 DetailOutcome.Refused ->
                     if (!fromSavedHub(hub) { ledger.putDetailAside(record.id.lowercase(), record.lastChanged) }) return SyncRun.RetryLater
@@ -285,7 +295,7 @@ class HubSync(
             null, DetailOutcome.RunFailed -> SyncRun.Done
             DetailOutcome.Stored -> {
                 val saved = fromSavedHub(hub) { ledger.acknowledgeArchive(file.name, size) }
-                if (saved) progressed = true
+                if (saved) markProgress()
                 runCatching { sync.source.done(file) }
                 if (saved) SyncRun.Done else SyncRun.RetryLater
             }
