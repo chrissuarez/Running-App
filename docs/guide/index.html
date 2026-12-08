@@ -179,6 +179,7 @@
     <p class="lede">One page per part of a run: getting ready, running, and what the app does with it afterwards. Written to be looked things up in, not read end to end.</p>
     <div class="whatsnew">
       <div class="h">Newest thing</div>
+      <p><strong>A run recorded in Simulate mode now counts toward nothing.</strong> It still lands in History, with a small <strong>Test</strong> tag beside its date, and its own page shows the tag too. You can open it and delete it as normal. But it no longer moves Fitness, Fatigue or Form, the weekly totals or your goals, takes no records or best efforts, counts towards no stage, never appears on a route&rsquo;s or a segment&rsquo;s list of times, and neither the coach nor the gym app sees it. It is still backed up to the home hub like any run. Runs you did in Simulate mode before this change cannot be told apart, so they still count; delete them if you want them gone. See <em>Test runs</em> in <a href="#history">History</a>.</p>
       <p><strong>The home hub token now goes in two boxes.</strong> In Prefs &rarr; Home hub there is a <strong>Client ID</strong> box and a <strong>Client secret</strong> box. Paste just the value into each; the app already knows the names. The ID shows as you paste it, so you can check it. The secret is hidden, and <strong>Show</strong> beside it lets you see it, <strong>Hide</strong> hides it again. If you paste a value with its name in front, the name is dropped. An empty box, or a secret that looks wrong, gets a plain message and nothing is saved. Once a token is saved, the boxes are put away: the screen shows the hub address (which can&rsquo;t be edited) and <em>Token saved</em>, so nothing gets typed in by accident. To swap the hub or the token, tap <strong>Change hub or token</strong>; <strong>Cancel</strong> puts the boxes away again without changing anything. A token you already saved keeps working. See <em>Home hub backup</em> in <a href="#data">your data</a>.</p>
       <p><strong>A mistyped hub token is caught the moment you tap Save.</strong> If the secret in the pasted token has a stray character, or is cut short, the box now says <em>The secret looks wrong: check the paste</em> and nothing is saved or sent. Before, it saved and only later reported <em>Backup paused: hub sign-in failed</em>. Paste the token again and tap <strong>Save</strong>. See <em>Home hub backup</em> in <a href="#data">your data</a>.</p>
       <p><strong>Your monthly backup file now goes to the home hub too.</strong> Once the app has made its backup ZIP (the monthly one, or one from <em>Back up now</em>), it also sends that file to the hub, so a copy sits off the phone as well as in your backup folder. Nothing to set up beyond the home hub in Prefs. The file is big, so it goes up in pieces; if the signal drops, the next try carries on from where it stopped rather than starting again, and the hub only keeps the file once it has checked it arrived whole. The hub holds one backup file for each month of the year, and a new one replaces the same month a year earlier. See <em>Home hub backup</em> in <a href="#data">your data</a>.</p>
@@ -402,7 +403,7 @@
 
       <div class="e">
         <h3>Simulate mode</h3>
-        <p>Runs the whole app on invented heart-rate data, so the screens and the coaching can be tried without strapping anything on. It records a real run in your history, so delete it afterwards.</p>
+        <p>Runs the whole app on invented heart-rate data, so the screens and the coaching can be tried without strapping anything on. The run it records stays in your history with a small <strong>Test</strong> tag and counts toward nothing &mdash; see <em>Test runs</em> in <a href="#history">History</a>.</p>
         <p class="note"><b>What it can't do.</b> There is no GPS in simulate mode — no distance, no map, no splits.</p>
         <div class="where"><b>Where</b> Home → Prefs</div>
       </div>
@@ -538,6 +539,14 @@
       <p class="sub">History is the last 20 runs, newest first. Everything on this page is about that list.</p>
     </div>
     <div class="entries">
+
+      <div class="e">
+        <h3>Test runs</h3>
+        <p>A run you started with <strong>Simulate mode</strong> on wears a small <strong>Test</strong> tag beside its date, here and on its own page. It stays in the list, and you can open it or delete it like any other run.</p>
+        <p>It counts toward nothing: not Fitness, Fatigue or Form, not the weekly totals or your goals, not records or best efforts, not a stage, and not a route&rsquo;s or a segment&rsquo;s list of times. The coach never sees it, and neither does the gym app. It is still backed up to the home hub with your other runs.</p>
+        <p class="note"><b>Only runs started in Simulate mode.</b> Turning Simulate on or off halfway through a run does not change what the run is. Runs from before this tag existed are all treated as real, because nothing on them says otherwise.</p>
+        <div class="where"><b>Where</b> Home &rarr; History</div>
+      </div>
 
       <div class="e">
         <h3>Narrowing the list to one kind of run</h3>
@@ -719,7 +728,7 @@
         <h3>What counts towards these numbers</h3>
         <ul class="plain">
           <li><strong>A run needs heart rate to count.</strong> A run that recorded no heart rate at all has no effort score, so it is left out of Fitness, Fatigue and Form altogether &mdash; not counted as a zero. It still fills the weekly bars and counts towards your goals.</li>
-          <li><strong>A Simulate mode run counts.</strong> It wears no strap, but it feeds the app heart rates just as a strap would, so it gets an effort score and moves the numbers like any other run.</li>
+          <li><strong>A Simulate mode run does not count.</strong> Its heart rates were made up, so it is left out of all three, the weekly bars and your goals. It stays in History with a <strong>Test</strong> tag &mdash; see <em>Test runs</em> in <a href="#history">History</a>.</li>
           <li><strong>A run counts on the day it started</strong>, by the clock where you set off. A run that crosses midnight belongs to the day you started it.</li>
           <li><strong>Some changes to an old run move nothing here.</strong> Changing how it felt, its note, or a treadmill run&rsquo;s stated distance leaves all three numbers as they were.</li>
           <li><strong>Some changes move the numbers since.</strong> Marking an old run a walk, or taking the mark off, moves every day from that run onwards &mdash; see <em>Marking an old run a walk changes the numbers since</em> in <a href="#after">after a run</a>. So can confirming your maximum on the Max HR card or stating your resting heart rate, because both work your past runs&rsquo; scores out again.</li>
@@ -1294,7 +1303,7 @@
 
   <footer class="foot">
     <p><strong>How this page is kept.</strong> It is rebuilt whenever a feature ships, from the source file <code>docs/guide/index.html</code> in the app's own repository, and republished to this same link — so the bookmark keeps working.</p>
-    <p>Last updated <strong>8 December 2026</strong>. The home hub token now goes in two boxes, Client ID and Client secret, with Show/Hide on the secret; once saved they are put away until you tap Change hub or token. A pasted home hub token with a wrong secret is now caught when you tap Save. The monthly backup file now goes to the home hub too, in pieces that carry on after an interruption. Runs can now back up to the home hub by themselves, from Prefs &rarr; Home hub, with each run's full record (heart rate and map) as well as its summary. Prefs can now export your whole running history as a file in Downloads. Every run now has a permanent ID, and a deleted run leaves a hidden note so the home hub can learn of it. The floating coach's heart rate and next-step line are now bigger, to read from the treadmill. After a run, the app now offers to post it to Garmin, with the file already in Garmin&rsquo;s upload box. The coach now says when the cool-down is over and the run has ended by itself. A floating coach can also sit over other apps during a run, so you can watch something full screen and still see your heart rate. Everything described here is built and running on the phone; anything still to come is called out as such.</p>
+    <p>Last updated <strong>8 December 2026</strong>. A run recorded in Simulate mode now stays in History with a Test tag and counts toward nothing, and the gym app does not see it either. The home hub token now goes in two boxes, Client ID and Client secret, with Show/Hide on the secret; once saved they are put away until you tap Change hub or token. A pasted home hub token with a wrong secret is now caught when you tap Save. The monthly backup file now goes to the home hub too, in pieces that carry on after an interruption. Runs can now back up to the home hub by themselves, from Prefs &rarr; Home hub, with each run's full record (heart rate and map) as well as its summary. Prefs can now export your whole running history as a file in Downloads. Every run now has a permanent ID, and a deleted run leaves a hidden note so the home hub can learn of it. The floating coach's heart rate and next-step line are now bigger, to read from the treadmill. After a run, the app now offers to post it to Garmin, with the file already in Garmin&rsquo;s upload box. The coach now says when the cool-down is over and the run has ended by itself. A floating coach can also sit over other apps during a run, so you can watch something full screen and still see your heart rate. Everything described here is built and running on the phone; anything still to come is called out as such.</p>
   </footer>
 
 </div>

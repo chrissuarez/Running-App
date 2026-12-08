@@ -64,7 +64,8 @@ class SettleRunRowQueryTest {
                 perceivedEffort INTEGER,
                 sessionNote TEXT,
                 bandedOnMaxHr INTEGER,
-                lastChanged INTEGER NOT NULL DEFAULT 0
+                lastChanged INTEGER NOT NULL DEFAULT 0,
+                isSimulationRun INTEGER NOT NULL DEFAULT 0
             )
             """
         )
