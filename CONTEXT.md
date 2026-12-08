@@ -6,6 +6,18 @@ words the code and the issues should use for that.
 
 ## Language
 
+**Run ID**:
+A Run's permanent UUID, the name the Gym app and the hub know it by (#562). Random for a
+new Run; for a Run kept before Run IDs existed, a name-based UUID from its start time, given
+once by the upgrade, so a restored pre-upgrade Archive gets the same Run IDs. The
+auto-increment row id stays the app's own key. Paired with **last-changed**, the time
+anything sent outward about the Run last moved.
+_Avoid_: session id (that is the internal row id)
+
+**Tombstone**:
+What a deleted Run leaves: its Run ID, the delete's time and its last contents, in a table
+of its own (#562). The Run's row still goes, so nothing that reads history has to skip it.
+
 **Run**:
 One recorded outing, from the moment the runner presses START until it is
 stopped or auto-stops. A live thing before it is a saved one: it holds the

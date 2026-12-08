@@ -759,7 +759,7 @@ class SessionRepositoryTest {
 
         repositoryWithRecords.markAsWalk(42L, isWalk = true)
 
-        verify(mockDao).setIsWalk(42L, true)
+        verify(mockDao).setIsWalk(eq(42L), eq(true), any())
         // The snapshot finalizeRun took went out before the mark existed, and a Run restored from
         // it would come back a Run.
         assertTrue(refreshCount >= 1)
@@ -817,7 +817,7 @@ class SessionRepositoryTest {
 
         repositoryWithRecords.markAsWalk(42L, isWalk = false)
 
-        verify(mockDao).setIsWalk(42L, false)
+        verify(mockDao).setIsWalk(eq(42L), eq(false), any())
         // The scoring mark is lifted before the change and handed back once the book has taken it,
         // so nothing that ends short leaves a claim the book never went back for.
         verify(mockDao).clearRecordsScored(42L)
@@ -843,7 +843,7 @@ class SessionRepositoryTest {
 
         repositoryWithRecords.markAsWalk(42L, isWalk = true)
 
-        verify(mockDao, never()).setIsWalk(any(), any())
+        verify(mockDao, never()).setIsWalk(any(), any(), any())
         verifyNoInteractions(mockAchievementDao)
         assertEquals(0, refreshCount)
     }
@@ -867,7 +867,7 @@ class SessionRepositoryTest {
 
         repositoryWithRecords.markAsWalk(42L, isWalk = true, finalizeWaitStepMillis = 1L)
 
-        verify(mockDao, times(1)).setIsWalk(42L, true)
+        verify(mockDao, times(1)).setIsWalk(eq(42L), eq(true), any())
     }
 
     @Test
@@ -891,7 +891,7 @@ class SessionRepositoryTest {
 
         inOrder(mockDao) {
             verify(mockDao).clearSegmentsTimed(42L)
-            verify(mockDao).setIsWalk(42L, true)
+            verify(mockDao).setIsWalk(eq(42L), eq(true), any())
         }
     }
 
@@ -918,7 +918,7 @@ class SessionRepositoryTest {
         repositoryWithSegments.markAsWalk(42L, isWalk = true)
 
         // The runner's mark is stored either way — a Segment walk that fails must not cost it.
-        verify(mockDao).setIsWalk(42L, true)
+        verify(mockDao).setIsWalk(eq(42L), eq(true), any())
         verify(mockDao).clearSegmentsTimed(42L)
         verify(mockDao, never()).setSegmentsTimed(42L)
     }
@@ -938,7 +938,7 @@ class SessionRepositoryTest {
             onBlocking { forgetShape(42L) }.doSuspendableAnswer { order += "forgetShape" }
         }
         whenever(mockDao.clearSegmentsTimed(42L)).doSuspendableAnswer { order += "clearSegmentsTimed" }
-        whenever(mockDao.setIsWalk(42L, true)).doSuspendableAnswer { order += "setIsWalk" }
+        whenever(mockDao.setIsWalk(eq(42L), eq(true), any())).doSuspendableAnswer { order += "setIsWalk" }
         val repositoryWithShapes = repositoryWithRecordBook(
             sessionDao = mockDao,
             achievementDao = mockAchievementDao,
@@ -1797,7 +1797,7 @@ class SessionRepositoryTest {
 
         repositoryWithBackup.deleteSession(sessionId = 7L)
 
-        verify(mockDao).deleteSessionById(7L)
+        verify(mockDao).tombstoneAndDelete(eq(listOf(7L)), any())
         assertEquals(1, refreshCount)
     }
 
@@ -1811,7 +1811,7 @@ class SessionRepositoryTest {
 
         repositoryWithBackup.deleteSessions(listOf(1L, 2L))
 
-        verify(mockDao).deleteSessionsByIds(listOf(1L, 2L))
+        verify(mockDao).tombstoneAndDelete(eq(listOf(1L, 2L)), any())
         assertEquals(1, refreshCount)
     }
 
@@ -1834,7 +1834,7 @@ class SessionRepositoryTest {
                     .doSuspendableAnswer { order += "read"; emptyList() }
             }
             mockDao.stub {
-                onBlocking { deleteSessionById(any()) }.doSuspendableAnswer { order += "delete" }
+                onBlocking { tombstoneAndDelete(any(), any()) }.doSuspendableAnswer { order += "delete" }
             }
             val repositoryWithRecords = repositoryWithRecordBook(
                 sessionDao = mockDao,
@@ -1880,7 +1880,7 @@ class SessionRepositoryTest {
 
         repositoryWithCoach.deleteSession(sessionId = 7L)
 
-        verify(mockDao).deleteSessionById(7L)
+        verify(mockDao).tombstoneAndDelete(eq(listOf(7L)), any())
         // An empty set is a rollback of nothing, so this may be called or not — what must never
         // happen is the deleted Run being offered as one the coach could have reasoned from.
         verify(mockPrescriptions, never()).forgetWorkFedBy(setOf(7L))
@@ -1950,7 +1950,7 @@ class SessionRepositoryTest {
 
         inOrder(mockDao) {
             verify(mockDao).getAiEligibleIdsIn(listOf(7L))
-            verify(mockDao).deleteSessionById(7L)
+            verify(mockDao).tombstoneAndDelete(eq(listOf(7L)), any())
         }
     }
 
@@ -1977,7 +1977,7 @@ class SessionRepositoryTest {
         mockDao.stub {
             // The runner leaves the history screen the instant the row goes, taking the view
             // model's scope with them.
-            onBlocking { deleteSessionById(any()) }.doSuspendableAnswer { deleting.cancel() }
+            onBlocking { tombstoneAndDelete(any(), any()) }.doSuspendableAnswer { deleting.cancel() }
         }
 
         deleting = launch { repositoryWithCoach.deleteSession(7L) }
@@ -2035,7 +2035,7 @@ class SessionRepositoryTest {
 
         repositoryWithBackup.deleteSessions(emptyList())
 
-        verify(mockDao, never()).deleteSessionsByIds(any())
+        verify(mockDao, never()).tombstoneAndDelete(any(), any())
         assertEquals(0, refreshCount)
     }
 
@@ -3414,7 +3414,7 @@ class SessionRepositoryTest {
         val statedDao: StatedBestEffortDao = mock()
         val repo = repositoryForSettling(statedDao)
         aRunOwingSettlement(id = 7, fiveKSeconds = 1_500, statedDao = statedDao)
-        whenever(mockDao.setIsWalk(any(), any()))
+        whenever(mockDao.setIsWalk(any(), any(), any()))
             .thenThrow(IllegalStateException("the mark could not be written"))
 
         repo.finishSheetOpened(7L)
@@ -3552,7 +3552,7 @@ class SessionRepositoryTest {
         whenever(mockDao.getSessionById(7L)).thenReturn(asItEnded.copy(isWalk = false))
         repo.settleStageForRun(7L)
 
-        verify(mockDao).setIsWalk(7L, true)
+        verify(mockDao).setIsWalk(eq(7L), eq(true), any())
     }
 
     @Test
@@ -3635,7 +3635,7 @@ class SessionRepositoryTest {
         repo.finishSheetOpened(7L)
         repo.finishSheetClosed(7L, markedAsWalk = true, finalizeWaitStepMillis = 1L)
 
-        whenever(mockDao.deleteSessionById(7L))
+        whenever(mockDao.tombstoneAndDelete(eq(listOf(7L)), any()))
             .thenThrow(IllegalStateException("the row could not be deleted"))
         runCatching { repo.deleteSession(7L) }
 
@@ -3729,7 +3729,7 @@ class SessionRepositoryTest {
         val asItEnded = aRunOwingSettlement(id = 7, fiveKSeconds = 1_500, statedDao = statedDao)
         var onTheRow = asItEnded
         whenever(mockDao.getSessionById(7L)).thenAnswer { onTheRow }
-        whenever(mockDao.setIsWalk(eq(7L), any())).thenAnswer {
+        whenever(mockDao.setIsWalk(eq(7L), any(), any())).thenAnswer {
             onTheRow = onTheRow.copy(isWalk = it.getArgument(1))
             null
         }
@@ -3737,7 +3737,7 @@ class SessionRepositoryTest {
         repo.finishSheetOpened(7L)
         repo.finishSheetAnswered(7L, markedAsWalk = true, finalizeWaitStepMillis = 1L) {}
 
-        verify(mockDao).setIsWalk(7L, true)
+        verify(mockDao).setIsWalk(eq(7L), eq(true), any())
         verify(mockDao).setStageSettled(7L)
         verify(walkDebtDao, never()).owe(any())
     }
@@ -3797,7 +3797,7 @@ class SessionRepositoryTest {
 
         repo.payWalkMarkDebts()
 
-        verify(mockDao).setIsWalk(7L, true)
+        verify(mockDao).setIsWalk(eq(7L), eq(true), any())
         // At least once: the mark's own transaction drops it, and the pass drops it again for the
         // no-change case below. A second DELETE of a row that is already gone costs nothing.
         verify(walkDebtDao, atLeastOnce()).forgetDebtFor(7L)
@@ -3848,7 +3848,7 @@ class SessionRepositoryTest {
 
         repo.payWalkMarkDebts()
 
-        verify(mockDao, never()).setIsWalk(any(), any())
+        verify(mockDao, never()).setIsWalk(any(), any(), any())
         verify(walkDebtDao).forgetDebtIfUnchanged(7L, true)
     }
 
@@ -3871,7 +3871,7 @@ class SessionRepositoryTest {
 
         repo.payWalkMarkDebts()
 
-        verify(mockDao, never()).setIsWalk(any(), any())
+        verify(mockDao, never()).setIsWalk(any(), any(), any())
     }
 
     @Test
@@ -3888,7 +3888,7 @@ class SessionRepositoryTest {
 
         repo.payWalkMarkDebts()
 
-        verify(mockDao, never()).setIsWalk(any(), any())
+        verify(mockDao, never()).setIsWalk(any(), any(), any())
         // And the debt that displaced it is still owed. The pass tidies up after every payment,
         // landed or abandoned, so a tidy-up told only the Run would carry off the newer debt as
         // well — the row left as it was with nothing left saying a mark is owed against it.
@@ -3909,7 +3909,7 @@ class SessionRepositoryTest {
 
         repo.markAsWalk(7L, true, finalizeWaitStepMillis = 1L)
 
-        verify(mockDao, never()).setIsWalk(any(), any())
+        verify(mockDao, never()).setIsWalk(any(), any(), any())
         verifyNoInteractions(walkDebtDao)
     }
 
@@ -5961,8 +5961,8 @@ class SessionRepositoryTest {
         val goneFromHistory = mutableSetOf<Long>()
         var deleting: Job? = null
         mockDao.stub {
-            onBlocking { deleteSessionById(any()) }
-                .doSuspendableAnswer { goneFromHistory += it.getArgument<Long>(0) }
+            onBlocking { tombstoneAndDelete(any(), any()) }
+                .doSuspendableAnswer { goneFromHistory += it.getArgument<List<Long>>(0) }
             onBlocking { getAiEligibleIdsIn(any()) }.doSuspendableAnswer { asked ->
                 // The answer is settled here, while the rows are still there — a query cannot see
                 // a delete that has not happened yet, and pretending otherwise would be the test
@@ -6397,8 +6397,8 @@ class SessionRepositoryTest {
         val goneFromHistory = mutableSetOf<Long>()
         var deleting: Job? = null
         mockDao.stub {
-            onBlocking { deleteSessionById(any()) }
-                .doSuspendableAnswer { goneFromHistory += it.getArgument<Long>(0) }
+            onBlocking { tombstoneAndDelete(any(), any()) }
+                .doSuspendableAnswer { goneFromHistory += it.getArgument<List<Long>>(0) }
             onBlocking { getAiEligibleIdsIn(any()) }.doSuspendableAnswer { asked ->
                 // The answer is settled here, while the rows are still there — a query cannot see
                 // a delete that has not happened yet, and pretending otherwise would be the test
@@ -6709,8 +6709,8 @@ class SessionRepositoryTest {
         val goneFromHistory = mutableSetOf<Long>()
         var deleting: Job? = null
         mockDao.stub {
-            onBlocking { deleteSessionById(any()) }
-                .doSuspendableAnswer { goneFromHistory += it.getArgument<Long>(0) }
+            onBlocking { tombstoneAndDelete(any(), any()) }
+                .doSuspendableAnswer { goneFromHistory += it.getArgument<List<Long>>(0) }
             onBlocking { getAiEligibleIdsIn(any()) }.doSuspendableAnswer { asked ->
                 val answer = asked.getArgument<List<Long>>(0).filterNot { it in goneFromHistory }
                 if (deleting == null) {

@@ -51,6 +51,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.runningapp.data.isFinished
+import com.example.runningapp.hub.toHubRecord
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -264,9 +266,57 @@ class AppContainer(context: Context) {
     // After a change to history, re-snapshot it to Downloads so a later Clear-storage restore can't
     // bring back what the change took away. File IO, so keep it off the caller's (main) thread.
     private val refreshHistoryBackup: suspend () -> Unit = {
+        // History changed (a Run finished, deleted, marked a Walk): the hub hears of it too (#564).
+        com.example.runningapp.hub.HubSyncSchedule.now(appContext)
         withContext(Dispatchers.IO) {
             DatabaseBackupManager.backup(appContext, database)
         }
+    }
+
+    /** Where the hub address and the app's service token are kept; the secret sealed by the Keystore (#564). */
+    val hubCredentials: com.example.runningapp.hub.CredentialStore by lazy {
+        com.example.runningapp.hub.CredentialStore(appContext, com.example.runningapp.hub.KeystoreSecretBox())
+    }
+
+    /**
+     * Sends Run summaries to the Home hub (#564): every Run in history and every deleted Run's
+     * tombstone, then each finished Run's detail file (#566). A Run still being recorded (no end yet) waits until it is finished.
+     */
+    val hubSync: com.example.runningapp.hub.HubSync by lazy {
+        com.example.runningapp.hub.HubSync(
+            credentials = hubCredentials::load,
+            records = {
+                withContext(Dispatchers.IO) {
+                    val zone = java.time.ZoneId.systemDefault()
+                    val dao = database.sessionDao()
+                    dao.getAllSessions().filter { it.isFinished() }.map { it.toHubRecord(zone) } +
+                        dao.getTombstones().map { it.toHubRecord(zone) }
+                }
+            },
+            ledger = com.example.runningapp.hub.PrefsSyncLedger(appContext),
+            transport = com.example.runningapp.hub.HttpPushTransport(),
+            // Each finished Run's detail file (#566): the Garmin .fit the Run's page already shares.
+            details = com.example.runningapp.hub.DetailSync(
+                source = com.example.runningapp.hub.RunDetailFiles(
+                    session = { runId -> database.sessionDao().getSessionByRunId(runId) },
+                    repository = sessionRepository,
+                    directory = java.io.File(appContext.cacheDir, "hub-detail"),
+                ),
+                uploader = com.example.runningapp.hub.RunDetailUploader(com.example.runningapp.hub.HttpDetailTransport()),
+            ),
+            // The newest monthly Archive in the backup folder, in chunks (#565).
+            archives = com.example.runningapp.hub.ArchiveSync(
+                source = com.example.runningapp.hub.FolderArchiveSource(
+                    folder = {
+                        SafArchiveFolder
+                            .grantedFolder(appContext, settingsRepository.userSettingsFlow.first().backupFolderUri)
+                            ?.let { SafArchiveFolder(appContext, it) }
+                    },
+                    directory = java.io.File(appContext.cacheDir, "hub-archive"),
+                ),
+                uploader = com.example.runningapp.hub.ArchiveUploader(com.example.runningapp.hub.HttpArchiveTransport()),
+            ),
+        )
     }
 
     /**
@@ -380,7 +430,11 @@ class AppContainer(context: Context) {
                     ?.let { SafArchiveFolder(appContext, it) }
             },
             contents = { at -> contents.entries(at) },
-            onArchived = { at -> settingsRepository.setLastBackupAt(at) },
+            onArchived = { at ->
+                // The new Archive goes to the hub too (#565): asked first, so a settings write that fails cannot lose it.
+                runCatching { com.example.runningapp.hub.HubSyncSchedule.now(appContext) }
+                settingsRepository.setLastBackupAt(at)
+            },
             now = { System.currentTimeMillis() }
         )
     }

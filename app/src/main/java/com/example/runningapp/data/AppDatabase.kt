@@ -35,6 +35,23 @@ const val DELETE_RUN_THAT_RECORDED_NOTHING = """
 """
 
 /**
+ * The `SET` fragment every write to an outward-facing Run field carries (#562): the Run's
+ * `lastChanged` moves to now, and strictly past its old value even when two writes land inside one
+ * second, so a changed Run never keeps the stamp of the content it had before.
+ *
+ * The rule, stated once: any `UPDATE sessions` that writes a column the archive carries (settled
+ * totals, feel, note, distance, Walk mark, weather, moving time, zone seconds, Effort Score, bands)
+ * includes this. Bookkeeping flags (`stageSettled`, `recordsScored`, `segmentsTimed`,
+ * `ranAlongRouteId`) are not archived and do not.
+ */
+const val ADVANCE_LAST_CHANGED =
+    "lastChanged = MAX(lastChanged + 1, CAST(strftime('%s','now') AS INTEGER) * 1000)"
+
+/** The Walk mark's statement: stamped with the caller's clock, but never at or behind the old stamp. */
+const val SET_IS_WALK =
+    "UPDATE sessions SET isWalk = :isWalk, lastChanged = MAX(lastChanged + 1, :changedAt) WHERE id = :sessionId"
+
+/**
  * The one statement that settles a Run's row, and the whole of the rule that only one settler may
  * (#315, #382).
  *
@@ -99,7 +116,8 @@ const val SETTLE_RUN_ROW_IF_UNSETTLED = """
         isRunWalkMode = :isRunWalkMode,
         startLatitude = :startLatitude,
         startLongitude = :startLongitude,
-        stageSettled = :stageSettled
+        stageSettled = :stageSettled,
+        $ADVANCE_LAST_CHANGED
     WHERE id = :sessionId AND endTime = 0
 """
 
@@ -130,6 +148,14 @@ const val SCORED_RUNS_SQL = """
 const val RUN_VOLUMES_SQL = """
     SELECT startTime, distanceKm, durationSeconds, movingTimeSeconds, effortScore,
            ranAtUtcOffsetSeconds FROM sessions
+    WHERE endTime > 0 AND isSimulationRun = 0
+    ORDER BY startTime ASC
+"""
+
+/** The read behind [SessionDao.snapshotRuns] — see [SCORED_RUNS_SQL]. */
+const val SNAPSHOT_RUNS_SQL = """
+    SELECT runId, startTime, endTime, effortScore, isWalk, ranAtUtcOffsetSeconds,
+           durationSeconds FROM sessions
     WHERE endTime > 0 AND isSimulationRun = 0
     ORDER BY startTime ASC
 """
@@ -264,7 +290,7 @@ suspend fun SessionDao.settleRunRow(finished: RunnerSession): Boolean =
         stageSettled = finished.stageSettled,
     ) == 1
 
-@Entity(tableName = "sessions")
+@Entity(tableName = "sessions", indices = [Index(value = ["runId"], unique = true)])
 data class RunnerSession(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val startTime: Long,
@@ -547,6 +573,42 @@ data class RunnerSession(
      * way anything should ask.
      */
     val ranAlongRouteReversed: Boolean = false,
+    /**
+     * The Run's permanent id outside the app (#562) — see [RunIdentity]. Random for a new Run; named
+     * from the start time, once, for a Run kept before ids existed ([MIGRATION_45_46]). Never
+     * rewritten: not by an edit, an update or a restore.
+     */
+    @ColumnInfo(defaultValue = "")
+    val runId: String = RunIdentity.newRunId(),
+    /**
+     * When something the Gym app or the hub is sent about this Run last changed, epoch millis UTC
+     * (#562). Moved by every write that changes such a field ([SessionDao.setIsWalk] is the one the
+     * runner reaches today); the upgrade sets it to the upgrade's own time so every Run is sent once.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val lastChanged: Long = System.currentTimeMillis(),
+)
+
+/**
+ * What is left of a deleted Run (#562): its permanent id, when it was deleted, and its last contents.
+ *
+ * A delete still takes the Run's row and everything recorded under it out of history, which is what
+ * keeps a deleted Run out of every screen and out of Fitness, Fatigue and Form with no read having
+ * to remember to skip it. The tombstone is written in the same transaction
+ * ([SessionDao.tombstoneAndDelete]), so the hub can learn of the delete and keep what was deleted,
+ * and nothing that reads `sessions` ever sees it.
+ */
+@Entity(tableName = "run_tombstones")
+data class RunTombstone(
+    @PrimaryKey val runId: String,
+    /** The internal id the Run had in this database. */
+    val sessionId: Long,
+    val startTime: Long,
+    val endTime: Long,
+    /** The delete's time, epoch millis UTC: a tombstone's last-changed time. */
+    val lastChanged: Long,
+    /** The deleted row as JSON, so the hub can keep the Run's last contents. */
+    val lastContents: String,
 )
 
 /**
@@ -758,6 +820,17 @@ data class TestRunProjection(
     val ranUnderWorkoutId: String,
     /** The Run's own stamp — see [RunnerSession.ranAtUtcOffsetSeconds] and [com.example.runningapp.ranOn]. */
     val ranAtUtcOffsetSeconds: Int? = null,
+)
+
+/** One finished Run as the Running snapshot reads it — see [SessionDao.snapshotRuns] (#563). */
+data class SnapshotRunProjection(
+    val runId: String,
+    val startTime: Long,
+    val endTime: Long,
+    val effortScore: Int?,
+    val isWalk: Boolean = false,
+    val ranAtUtcOffsetSeconds: Int? = null,
+    val durationSeconds: Long,
 )
 
 /**
@@ -1068,6 +1141,10 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE id = :sessionId")
     suspend fun getSessionById(sessionId: Long): RunnerSession?
 
+    /** A Run by its permanent id, exactly as stored. */
+    @Query("SELECT * FROM sessions WHERE runId = :runId LIMIT 1")
+    suspend fun getSessionByRunId(runId: String): RunnerSession?
+
     /**
      * Runs left unfinished by a previous process, oldest first (#192).
      *
@@ -1252,7 +1329,7 @@ interface SessionDao {
     @Query("SELECT id FROM sessions WHERE movingTimeSeconds IS NULL AND endTime > 0 AND runMode = 'outdoor' ORDER BY startTime DESC")
     suspend fun getSessionIdsMissingMovingTime(): List<Long>
 
-    @Query("UPDATE sessions SET movingTimeSeconds = :movingTimeSeconds, avgPaceMinPerKm = :avgPaceMinPerKm WHERE id = :sessionId")
+    @Query("UPDATE sessions SET movingTimeSeconds = :movingTimeSeconds, avgPaceMinPerKm = :avgPaceMinPerKm, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun setMovingTime(sessionId: Long, movingTimeSeconds: Long, avgPaceMinPerKm: Double)
 
     /**
@@ -1411,10 +1488,10 @@ interface SessionDao {
      * nowhere. Zero is how a distance is withdrawn, which is the same zero a Run nobody stated one
      * for has carried all along.
      */
-    @Query("UPDATE sessions SET distanceKm = :distanceKm, avgPaceMinPerKm = :avgPaceMinPerKm WHERE id = :sessionId")
+    @Query("UPDATE sessions SET distanceKm = :distanceKm, avgPaceMinPerKm = :avgPaceMinPerKm, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun setStatedDistance(sessionId: Long, distanceKm: Double, avgPaceMinPerKm: Double)
 
-    @Query("UPDATE sessions SET perceivedEffort = :effort, sessionNote = :note WHERE id = :sessionId")
+    @Query("UPDATE sessions SET perceivedEffort = :effort, sessionNote = :note, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun updateFeelFeedback(sessionId: Long, effort: Int?, note: String?)
 
     /**
@@ -1425,8 +1502,14 @@ interface SessionDao {
      * Run is worth to the record book and to the curves. Only [SessionRepository.markAsWalk] should
      * call it, because the mend that has to follow is half of the act.
      */
-    @Query("UPDATE sessions SET isWalk = :isWalk WHERE id = :sessionId")
-    suspend fun setIsWalk(sessionId: Long, isWalk: Boolean)
+    @Query(
+        SET_IS_WALK
+    )
+    suspend fun setIsWalk(
+        sessionId: Long,
+        isWalk: Boolean,
+        changedAt: Long = System.currentTimeMillis()
+    )
 
     @Query(
         """
@@ -1435,7 +1518,8 @@ interface SessionDao {
             weatherFeelsLikeC = :feelsLikeC,
             weatherHumidityPercent = :humidityPercent,
             weatherWindSpeedKmh = :windSpeedKmh,
-            weatherConditionCode = :conditionCode
+            weatherConditionCode = :conditionCode,
+            $ADVANCE_LAST_CHANGED
         WHERE id = :sessionId
         """
     )
@@ -1638,7 +1722,8 @@ interface SessionDao {
             zone5Seconds = :zone5,
             effortScore = CASE WHEN effortScore IS NULL THEN NULL ELSE :effortScore END,
             bandedOnMaxHr = :bandedOnMaxHr,
-            bandedOnRestingHr = :bandedOnRestingHr
+            bandedOnRestingHr = :bandedOnRestingHr,
+            $ADVANCE_LAST_CHANGED
         WHERE id = :sessionId
         """
     )
@@ -1678,7 +1763,7 @@ interface SessionDao {
      * Unconditional, unlike [updateZoneSecondsAndEffort], which moves a Score only where one already
      * exists: this is the one place a Score is written where there was none.
      */
-    @Query("UPDATE sessions SET effortScore = :effortScore WHERE id = :sessionId")
+    @Query("UPDATE sessions SET effortScore = :effortScore, $ADVANCE_LAST_CHANGED WHERE id = :sessionId")
     suspend fun setEffortScore(sessionId: Long, effortScore: Int)
 
     /**
@@ -1701,6 +1786,17 @@ interface SessionDao {
      */
     @Query(SCORED_RUNS_SQL)
     fun getScoredRunsFlow(): Flow<List<ScoredRunProjection>>
+
+    /**
+     * Every finished Run in history, oldest first, as the Running snapshot reads it (#563): its
+     * permanent [RunnerSession.runId], when it ran and ended, its Score (null with no heart rate) and
+     * its Walk mark. Deleted Runs are not in `sessions` at all, so no tombstone reaches the snapshot.
+     *
+     * A Simulation Run is left out, as from [getScoredRunsFlow] (#560): the Gym app's Fatigue and its
+     * list of Runs count nothing a test run did.
+     */
+    @Query(SNAPSHOT_RUNS_SQL)
+    suspend fun snapshotRuns(): List<SnapshotRunProjection>
 
     /**
      * Every finished Run in history, oldest first — what the weekly volume bars are totalled from
@@ -1745,7 +1841,37 @@ interface SessionDao {
 
     @Query("DELETE FROM sessions WHERE id IN (:sessionIds)")
     suspend fun deleteSessionsByIds(sessionIds: List<Long>)
+
+    @Query("SELECT * FROM sessions WHERE id IN (:sessionIds)")
+    suspend fun getSessionsByIds(sessionIds: List<Long>): List<RunnerSession>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTombstones(tombstones: List<RunTombstone>)
+
+    @Query("SELECT * FROM run_tombstones ORDER BY lastChanged ASC")
+    suspend fun getTombstones(): List<RunTombstone>
+
+    /**
+     * The runner's Delete (#562): a tombstone for each Run, then the rows, in one transaction — so
+     * there is never a tombstone for a Run still in history, nor a Run gone with no tombstone.
+     */
+    @Transaction
+    suspend fun tombstoneAndDelete(sessionIds: List<Long>, deletedAt: Long = System.currentTimeMillis()) {
+        sessionIds.chunked(MAX_SESSION_IDS_PER_QUERY).forEach { chunk ->
+            insertTombstones(getSessionsByIds(chunk).map { it.toTombstone(deletedAt) })
+            deleteSessionsByIds(chunk)
+        }
+    }
 }
+
+fun RunnerSession.toTombstone(deletedAt: Long) = RunTombstone(
+    runId = runId,
+    sessionId = id,
+    startTime = startTime,
+    endTime = endTime,
+    lastChanged = deletedAt,
+    lastContents = com.google.gson.Gson().toJson(this),
+)
 
 @Dao
 interface SampleDao {
@@ -1869,9 +1995,10 @@ interface RunPauseDao {
         RecordFillRow::class,
         RunSummaryRow::class,
         WalkMarkDebtRow::class,
-        HistoryDebtRow::class
+        HistoryDebtRow::class,
+        RunTombstone::class
     ],
-    version = 46,
+    version = 47,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -1992,7 +2119,8 @@ fun appDatabaseMigrations(hrProfileProvider: () -> HrProfile): Array<Migration> 
     MIGRATION_42_43,
     MIGRATION_43_44,
     MIGRATION_44_45,
-    MIGRATION_45_46
+    MIGRATION_45_46,
+    MIGRATION_46_47
 )
 
 /**
@@ -2058,16 +2186,62 @@ val MIGRATION_44_45 = object : Migration(44, 45) {
     }
 }
 
+/** The two identity columns, added empty, and the tombstones' table (#562). */
+val ADD_RUN_IDENTITY_SQL: List<String> = listOf(
+    "ALTER TABLE sessions ADD COLUMN runId TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE sessions ADD COLUMN lastChanged INTEGER NOT NULL DEFAULT 0",
+    """
+        CREATE TABLE IF NOT EXISTS `run_tombstones` (
+            `runId` TEXT NOT NULL,
+            `sessionId` INTEGER NOT NULL,
+            `startTime` INTEGER NOT NULL,
+            `endTime` INTEGER NOT NULL,
+            `lastChanged` INTEGER NOT NULL,
+            `lastContents` TEXT NOT NULL,
+            PRIMARY KEY(`runId`)
+        )
+    """.trimIndent(),
+)
+
+/** Only Runs with no id are named, so an id once given is never moved. */
+const val RUNS_WITHOUT_ID_SQL = "SELECT id, startTime FROM sessions WHERE runId = ''"
+const val SET_RUN_ID_SQL = "UPDATE sessions SET runId = ?, lastChanged = ? WHERE id = ?"
+const val CREATE_RUN_ID_INDEX_SQL =
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_sessions_runId` ON `sessions` (`runId`)"
+
+/**
+ * Every Run gets its permanent id (#562), named from its start time ([RunIdentity.backfill]), and
+ * a last-changed time of now so the hub is sent each Run once.
+ *
+ * A pre-upgrade Archive is a v45 database, and restoring one runs this same migration over the same
+ * start times: the same ids, so nothing the hub or the Gym app already knows comes back as a second
+ * Run. An Archive taken after the upgrade already carries its ids and is not touched.
+ */
+val MIGRATION_45_46 = object : Migration(45, 46) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        ADD_RUN_IDENTITY_SQL.forEach { database.execSQL(it) }
+        val rows = ArrayList<Pair<Long, Long>>()
+        database.query(RUNS_WITHOUT_ID_SQL).use { c ->
+            while (c.moveToNext()) rows += c.getLong(0) to c.getLong(1)
+        }
+        val now = System.currentTimeMillis()
+        RunIdentity.backfill(rows).forEach { (id, runId) ->
+            database.execSQL(SET_RUN_ID_SQL, arrayOf<Any>(runId, now, id))
+        }
+        database.execSQL(CREATE_RUN_ID_INDEX_SQL)
+    }
+}
+
 /**
  * Adds the Simulation Run mark (#560) — see [RunnerSession.isSimulationRun].
  *
- * Every Run already kept comes through as a real one: nothing on a v45 row says Simulation was on,
+ * Every Run already kept comes through as a real one: nothing on a v46 row says Simulation was on,
  * and guessing would take a real Run out of the counts. No row is read and none is rewritten.
  */
 const val ADD_SIMULATION_RUN_SQL =
     "ALTER TABLE sessions ADD COLUMN isSimulationRun INTEGER NOT NULL DEFAULT 0"
 
-val MIGRATION_45_46 = object : Migration(45, 46) {
+val MIGRATION_46_47 = object : Migration(46, 47) {
     override fun migrate(database: SupportSQLiteDatabase) {
         database.execSQL(ADD_SIMULATION_RUN_SQL)
     }

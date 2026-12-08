@@ -24,6 +24,12 @@
          system settings, after turning the floating coach on. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- Read access to the Running snapshot (#563). Signature: only an app signed with this app's
+         key (the Gym app) is granted it. Install this app before the Gym app. -->
+    <permission
+        android:name="com.example.runningapp.permission.READ_RUNNING_SNAPSHOT"
+        android:protectionLevel="signature" />
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -115,6 +121,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/export_share_paths" />
         </provider>
+
+        <!-- The Running snapshot the Gym app reads (#563). Exported but read-only, and only to an
+             app holding the signature permission above; every write throws. -->
+        <provider
+            android:name=".snapshot.RunningSnapshotProvider"
+            android:authorities="com.example.runningapp.snapshot"
+            android:exported="true"
+            android:readPermission="com.example.runningapp.permission.READ_RUNNING_SNAPSHOT"
+            android:writePermission="com.example.runningapp.permission.READ_RUNNING_SNAPSHOT" />
 
         <service
             android:name=".HrForegroundService"

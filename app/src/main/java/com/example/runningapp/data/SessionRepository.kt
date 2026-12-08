@@ -775,7 +775,7 @@ class SessionRepository(
         recordBook ?: RecordBook(NoRecordTables, refreshHistoryBackup = refreshHistoryBackup)
 
     suspend fun deleteSession(sessionId: Long) =
-        deleteRuns(listOf(sessionId)) { sessionDao.deleteSessionById(sessionId) }
+        deleteRuns(listOf(sessionId)) { sessionDao.tombstoneAndDelete(listOf(sessionId)) }
 
     /**
      * Held across the profile door, so a statement is a read, a re-tally and a store that nothing
@@ -3248,7 +3248,7 @@ class SessionRepository(
 
     suspend fun deleteSessions(sessionIds: List<Long>) {
         if (sessionIds.isEmpty()) return
-        deleteRuns(sessionIds) { sessionDao.deleteSessionsByIds(sessionIds) }
+        deleteRuns(sessionIds) { sessionDao.tombstoneAndDelete(sessionIds) }
     }
 
     /**

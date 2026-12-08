@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/chrissuarez/stronger/running-snapshot.schema.json",
+  "title": "RunningSnapshot, format version 1",
+  "description": "What the Running app serves to the Gym app on the phone (spec #15). The root accepts the 180-day snapshot and the full-history export; the 180-day rule is $defs/Snapshot180Days. A formatVersion above 1 is not checked against this schema: a reader treats it as 'newer', see README.md.",
+  "$ref": "#/$defs/Snapshot",
+  "$defs": {
+    "Snapshot": {
+      "description": "Full-history export variant: one Fatigue entry per day for every day, at least one.",
+      "type": "object",
+      "required": ["formatVersion", "generatedAt", "fatigue", "runs"],
+      "properties": {
+        "formatVersion": {
+          "description": "Bumped on any change an older reader would misread. This schema describes version 1.",
+          "const": 1
+        },
+        "generatedAt": {
+          "description": "When the Running app built the snapshot. Instant, UTC, ending in Z.",
+          "$ref": "#/$defs/instantUtc"
+        },
+        "fatigue": {
+          "description": "One entry per calendar day, oldest first, no gaps, days with no Run included. Fatigue is the Running app's own definition and units. Consecutive days are checked by the validator, not by this schema.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/FatigueDay" }
+        },
+        "runs": {
+          "description": "Non-deleted Runs that ended in the same window, oldest first. Empty when there are none.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/Run" }
+        }
+      }
+    },
+    "Snapshot180Days": {
+      "description": "The snapshot the Gym app reads: exactly the 180 days ending today (the phone's local date).",
+      "allOf": [{ "$ref": "#/$defs/Snapshot" }],
+      "properties": {
+        "fatigue": { "minItems": 180, "maxItems": 180 }
+      }
+    },
+    "FatigueDay": {
+      "type": "object",
+      "required": ["date", "value"],
+      "properties": {
+        "date": {
+          "description": "Calendar day in the phone's time zone, yyyy-MM-dd.",
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "value": {
+          "description": "Fatigue for that day, never null.",
+          "type": "number"
+        }
+      }
+    },
+    "Run": {
+      "type": "object",
+      "required": ["runId", "endTime", "effortScore", "walk"],
+      "properties": {
+        "runId": {
+          "description": "The Run's permanent UUID, never the internal auto-increment ID.",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        },
+        "endTime": { "$ref": "#/$defs/instantUtc" },
+        "effortScore": {
+          "description": "Null when the Run has no heart rate. Never 0 for 'unknown'.",
+          "type": ["number", "null"]
+        },
+        "walk": {
+          "description": "True when the Run is marked as a Walk.",
+          "type": "boolean"
+        },
+        "durationSeconds": {
+          "description": "Optional, additive (no formatVersion bump). The Run's length in seconds as the Running app shows it. Null or absent when unknown. The Gym app ignores a Run under 600 seconds; a Run with no value still counts.",
+          "type": ["number", "null"]
+        }
+      }
+    },
+    "instantUtc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    }
+  }
+}

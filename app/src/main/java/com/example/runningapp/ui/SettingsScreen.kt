@@ -138,6 +138,14 @@ fun SettingsScreen(
     offlineMapState: OfflineMapState,
     /** Saves the map round where the runner is now, asking for location first if it must. */
     onDownloadOfflineMap: () -> Unit,
+    /** True while the full-history export is being built and saved. */
+    exportingHistory: Boolean,
+    /** What the last full-history export came to, or null when there is nothing to report. */
+    historyExportResult: String?,
+    /** Saves the whole running history as one file in Downloads, for the laptop backtest (#568). */
+    onExportHistory: () -> Unit,
+    /** The Home hub section (#564): backup line, credentials, "Send everything again". */
+    homeHub: @Composable () -> Unit = {},
     onBack: () -> Unit
 ) {
     var showTargetZonePicker by remember { mutableStateOf(false) }
@@ -364,6 +372,16 @@ fun SettingsScreen(
                 enabled = !runInProgress && restoreState is RestoreUiState.Idle,
                 onClick = onPickRestoreFile
             )
+            SettingsRow(
+                label = if (exportingHistory) "Exporting…" else "Export full running history",
+                subtitle = historyExportResult ?: "Saves every day and Run as a file in Downloads.",
+                value = null,
+                onClick = { if (!exportingHistory) onExportHistory() }
+            )
+
+            Spacer(modifier = Modifier.height(RunningUiTokens.SectionSpacing))
+            SettingsSectionHeader("Home hub")
+            homeHub()
 
             Spacer(modifier = Modifier.height(RunningUiTokens.SectionSpacing))
             SettingsSectionHeader("Advanced")

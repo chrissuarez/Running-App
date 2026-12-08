@@ -10,10 +10,10 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * The v45 to v46 upgrade, which gives every Run the mark of whether Simulation was on (#560).
+ * The v46 to v47 upgrade, which gives every Run the mark of whether Simulation was on (#560).
  *
  * [ADD_SIMULATION_RUN_SQL] is the exact string the migration executes, put to a real SQLite database
- * — [RouteFamilyMigrationTest]'s reason. Nothing on a v45 row says it was simulated, and the upgrade
+ * — [RouteFamilyMigrationTest]'s reason. Nothing on a v46 row says it was simulated, and the upgrade
  * guesses nothing: every Run kept before it reads as a real one.
  */
 class SimulationRunMigrationTest {
@@ -23,7 +23,7 @@ class SimulationRunMigrationTest {
     @Before
     fun setUp() {
         db = DriverManager.getConnection("jdbc:sqlite::memory:")
-        // The part of the sessions table this upgrade touches, as v45 left it.
+        // The part of the sessions table this upgrade touches, as v46 left it.
         db.exec(
             """
             CREATE TABLE sessions (
@@ -53,9 +53,9 @@ class SimulationRunMigrationTest {
     fun `the upgrade is one the database will actually run`() {
         val registered = appDatabaseMigrations { HrProfile(maxHr = 190) }
 
-        assertEquals(45, MIGRATION_45_46.startVersion)
-        assertEquals(46, MIGRATION_45_46.endVersion)
-        assertTrue(registered.any { it === MIGRATION_45_46 })
+        assertEquals(46, MIGRATION_46_47.startVersion)
+        assertEquals(47, MIGRATION_46_47.endVersion)
+        assertTrue(registered.any { it === MIGRATION_46_47 })
     }
 
     private fun simulationOf(id: Long): Int = db.createStatement().use { statement ->

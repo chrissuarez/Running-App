@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
@@ -81,7 +82,7 @@ class SessionDetailViewModelDeleteTest {
     @Test
     fun `a delete that fails gives the page back rather than stranding it`() = runTest(dispatcher) {
         sessionDao.stub {
-            onBlocking { deleteSessionById(7L) } doThrow IllegalStateException("the row would not go")
+            onBlocking { tombstoneAndDelete(eq(listOf(7L)), any()) } doThrow IllegalStateException("the row would not go")
         }
         val viewModel = viewModel()
 

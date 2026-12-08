@@ -53,6 +53,13 @@ import com.example.runningapp.navigation.Routes
 import com.example.runningapp.navigation.closeEveryPageOf
 import com.example.runningapp.navigation.leaveRunPage
 import com.example.runningapp.ui.FeelFeedbackSheet
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.runningapp.snapshot.HistoryExporter
+import com.example.runningapp.snapshot.MediaStoreHistoryFileSink
+import com.example.runningapp.snapshot.historyExportMessage
+import com.example.runningapp.snapshot.toSnapshotRun
+import com.example.runningapp.ui.HistoryExportViewModel
 import com.example.runningapp.ui.BackupViewModel
 import com.example.runningapp.ui.BackupViewModelFactory
 import com.example.runningapp.ui.RestoreUiState
@@ -286,6 +293,10 @@ class MainActivity : ComponentActivity() {
         // the first time, or after the runner has cleared the app's data.
         MonthlyArchiveWorker.schedule(this)
 
+        // Runs go to the Home hub when the app opens and once a day (#564); both wait for a network.
+        com.example.runningapp.hub.HubSyncSchedule.now(this)
+        com.example.runningapp.hub.HubSyncSchedule.daily(this)
+
         setContent {
             RunningAppTheme {
                 Surface(
@@ -395,6 +406,23 @@ class MainActivity : ComponentActivity() {
                             settingsRepository
                         )
                     )
+                    val historyExportViewModel: HistoryExportViewModel = viewModel(
+                        factory = viewModelFactory {
+                            initializer {
+                                HistoryExportViewModel(
+                                    HistoryExporter(
+                                        loadRuns = {
+                                            appContainer.database.sessionDao().snapshotRuns()
+                                                .map { it.toSnapshotRun() }
+                                        },
+                                        sink = MediaStoreHistoryFileSink(this@MainActivity),
+                                    )
+                                )
+                            }
+                        }
+                    )
+                    val exportingHistory by historyExportViewModel.exporting.collectAsState()
+                    val historyExportOutcome by historyExportViewModel.outcome.collectAsState()
                     val backingUp by backupViewModel.backingUp.collectAsState()
                     val backupOutcome by backupViewModel.lastOutcome.collectAsState()
                     val pickBackupFolder = rememberLauncherForActivityResult(
@@ -886,6 +914,12 @@ class MainActivity : ComponentActivity() {
                                         it.lifecycle != RunLifecycle.STOPPED
                                 } ?: false,
                                 offlineMapState = offlineMapState,
+                                exportingHistory = exportingHistory,
+                                historyExportResult = historyExportOutcome?.let(::historyExportMessage),
+                                onExportHistory = historyExportViewModel::export,
+                                homeHub = {
+                                    com.example.runningapp.hub.HubSyncSettings(appContainer.hubSync, appContainer.hubCredentials)
+                                },
                                 onDownloadOfflineMap = {
                                     val locationPermissions = arrayOf(
                                         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -906,6 +940,7 @@ class MainActivity : ComponentActivity() {
                                     // back to Settings later should read the last-backup time, not
                                     // an announcement about a backup made some time ago.
                                     backupViewModel.resultShown()
+                                    historyExportViewModel.resultShown()
                                     goBack()
                                 }
                             )

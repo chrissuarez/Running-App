@@ -8,5 +8,7 @@
 <full-backup-content>
     <include domain="database" path="." />
     <include domain="sharedpref" path="." />
+        <!-- The hub token is sealed by a key that never leaves this phone: a new phone enters it again. -->
+        <exclude domain="sharedpref" path="hub_credentials.xml" />
     <include domain="file" path="." />
 </full-backup-content>

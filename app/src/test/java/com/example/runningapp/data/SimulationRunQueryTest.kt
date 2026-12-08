@@ -27,6 +27,7 @@ class SimulationRunQueryTest {
             """
             CREATE TABLE sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                runId TEXT NOT NULL DEFAULT '',
                 startTime INTEGER NOT NULL,
                 endTime INTEGER NOT NULL DEFAULT 0,
                 durationSeconds INTEGER NOT NULL DEFAULT 0,
@@ -59,6 +60,11 @@ class SimulationRunQueryTest {
     @Test
     fun `the weekly totals are added up from the real Run only`() {
         assertEquals(listOf(100L), db.column(RUN_VOLUMES_SQL, "startTime"))
+    }
+
+    @Test
+    fun `the Gym app's snapshot is built from the real Run only`() {
+        assertEquals(listOf(100L), db.column(SNAPSHOT_RUNS_SQL, "startTime"))
     }
 
     @Test

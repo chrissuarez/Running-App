@@ -1,0 +1,16 @@
+{
+  "formatVersion": 2,
+  "generatedAt": "2025-06-30T08:00:00Z",
+  "fatigue": [
+    {
+      "day": "2025-06-30",
+      "load": 12.5
+    }
+  ],
+  "runs": [
+    {
+      "id": "a",
+      "finishedAt": 1751266800
+    }
+  ]
+}
