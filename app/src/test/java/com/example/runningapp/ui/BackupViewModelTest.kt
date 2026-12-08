@@ -7,6 +7,7 @@ import com.example.runningapp.archive.ArchiveFolder
 import com.example.runningapp.archive.ArchiveJson
 import com.example.runningapp.archive.Archiver
 import java.io.OutputStream
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -50,12 +51,24 @@ class BackupViewModelTest {
         }
     }
 
-    private fun archiver(folder: ArchiveFolder) = Archiver(
+    private val london = ZoneId.of("Europe/London")
+
+    /** The archive's name is dated in London, pinned here so the test does not depend on the machine's zone. */
+    private fun archiver(folder: ArchiveFolder, at: Long = SUMMER_MILLIS) = Archiver(
         folder = { folder },
         contents = { listOf(ArchiveEntry.ofText(ArchiveJson.FILE_NAME, "{}")) },
         onArchived = {},
-        now = { 1_785_391_920_000L }
+        now = { at },
+        zoneId = { london }
     )
+
+    private companion object {
+        /** 2026-07-30 06:12:00 UTC, which is 07:12 in London (BST). */
+        const val SUMMER_MILLIS = 1_785_391_920_000L
+
+        /** 2026-01-15 06:12:00 UTC, which is 06:12 in London (GMT). */
+        const val WINTER_MILLIS = 1_768_457_520_000L
+    }
 
     /**
      * The picker is another app's screen and this one can be killed while it is up. Android brings
@@ -77,6 +90,22 @@ class BackupViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf("running-app-archive-2026-07-30-071200.zip"), folder.written)
+    }
+
+    /** Same journey in winter, when London is on UTC: the name must follow the zone, not a fixed offset. */
+    @Test
+    fun `a backup waiting on a folder is named in the local zone in winter too`() = runTest(dispatcher) {
+        val folder = CountingFolder()
+        val settings = mock<SettingsRepository>()
+        val savedState = SavedStateHandle()
+
+        BackupViewModel(archiver(folder, WINTER_MILLIS), settings, savedState).folderPickerOpened(thenBackUp = true)
+
+        val rebuilt = BackupViewModel(archiver(folder, WINTER_MILLIS), settings, savedState)
+        rebuilt.folderChosen("content://com.android.externalstorage.documents/tree/primary%3ABackups")
+        advanceUntilIdle()
+
+        assertEquals(listOf("running-app-archive-2026-01-15-061200.zip"), folder.written)
     }
 
     /** Picking a folder from the row itself is not a request to back up, before or after a death. */
