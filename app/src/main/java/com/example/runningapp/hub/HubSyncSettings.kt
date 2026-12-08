@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -30,7 +31,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Settings > Home hub (#564): the backup line ("All backed up ✓" / "N Runs waiting" / what stops it),
- * the hub address and the service token pasted as Cloudflare shows it, and "Send everything again".
+ * the hub address, the token's Client ID and Client secret (own boxes, value only, secret hidden until "Show"), and "Send everything again".
  */
 @Composable
 fun HubSyncSettings(sync: HubSync, store: CredentialStore) {
@@ -40,7 +41,9 @@ fun HubSyncSettings(sync: HubSync, store: CredentialStore) {
     var status by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var address by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
+    var clientId by remember { mutableStateOf("") }
+    var clientSecret by remember { mutableStateOf("") }
+    var showSecret by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var confirmAgain by remember { mutableStateOf(false) }
 
@@ -57,19 +60,27 @@ fun HubSyncSettings(sync: HubSync, store: CredentialStore) {
             label = { Text("Hub address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
-            value = token, onValueChange = { token = it },
-            label = { Text("Service token (paste both lines)") },
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+            value = clientId, onValueChange = { clientId = it },
+            label = { Text("Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = clientSecret, onValueChange = { clientSecret = it },
+            label = { Text("Client secret") }, singleLine = true,
+            visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = { TextButton(onClick = { showSecret = !showSecret }) { Text(if (showSecret) "Hide" else "Show") } },
+            modifier = Modifier.fillMaxWidth(),
         )
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                when (val read = credentialsInput(address, token)) {
+                when (val read = credentialsInput(address, clientId, clientSecret)) {
                     is CredentialsInput.Invalid -> message = read.message
                     is CredentialsInput.Ok -> scope.launch {
                         withContext(Dispatchers.IO) { store.save(read.credentials) }
                         address = read.credentials.hubAddress
-                        token = ""
+                        clientId = ""
+                        clientSecret = ""
+                        showSecret = false
                         message = "Saved. Sending your Runs…"
                         HubSyncSchedule.now(context)
                         refresh++
