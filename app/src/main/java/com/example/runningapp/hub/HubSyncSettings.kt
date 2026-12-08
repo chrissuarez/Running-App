@@ -34,6 +34,8 @@ import kotlinx.coroutines.withContext
 /**
  * Settings > Home hub (#564): the backup line ("All backed up ✓" / "N Runs waiting" / what stops it),
  * the hub address, the token's Client ID and Client secret (own boxes, value only, secret hidden until "Show"), and "Send everything again".
+ * Once a token is saved the boxes are put away: the address shows as plain text with "Token saved", and only
+ * "Change hub or token" opens them again (with Cancel), so nothing is typed into them by accident.
  */
 @Composable
 fun HubSyncSettings(sync: HubSync, store: CredentialStore) {
@@ -48,49 +50,75 @@ fun HubSyncSettings(sync: HubSync, store: CredentialStore) {
     var showSecret by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var confirmAgain by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
+    var savedAddress by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(false) }
+
+    fun closeBoxes() {
+        clientId = ""
+        clientSecret = ""
+        showSecret = false
+        editing = false
+    }
 
     LaunchedEffect(finished, refresh) {
         val saved = withContext(Dispatchers.IO) { store.load() }
-        if (address.isEmpty() && saved != null) address = saved.hubAddress
+        savedAddress = saved?.hubAddress
+        loaded = true
+        if (!editing && saved != null) address = saved.hubAddress
         status = syncStatusText(withContext(Dispatchers.IO) { sync.status() })
     }
 
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(status ?: "…", style = MaterialTheme.typography.bodyLarge)
-        OutlinedTextField(
-            value = address, onValueChange = { address = it },
-            label = { Text("Hub address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = clientId, onValueChange = { clientId = it },
-            label = { Text("Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = clientSecret, onValueChange = { clientSecret = it },
-            label = { Text("Client secret") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = { TextButton(onClick = { showSecret = !showSecret }) { Text(if (showSecret) "Hide" else "Show") } },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                when (val read = credentialsInput(address, clientId, clientSecret)) {
-                    is CredentialsInput.Invalid -> message = read.message
-                    is CredentialsInput.Ok -> scope.launch {
-                        withContext(Dispatchers.IO) { store.save(read.credentials) }
-                        address = read.credentials.hubAddress
-                        clientId = ""
-                        clientSecret = ""
-                        showSecret = false
-                        message = "Saved. Sending your Runs…"
-                        HubSyncSchedule.now(context)
-                        refresh++
+        val locked = savedAddress
+        if (locked != null && !editing) {
+            Text("Hub: $locked", style = MaterialTheme.typography.bodyMedium)
+            Text("Token saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { message = null; address = locked; editing = true }) { Text("Change hub or token") }
+                OutlinedButton(onClick = { confirmAgain = true }) { Text("Send everything again") }
+            }
+        } else if (loaded) {
+            OutlinedTextField(
+                value = address, onValueChange = { address = it },
+                label = { Text("Hub address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = clientId, onValueChange = { clientId = it },
+                label = { Text("Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = clientSecret, onValueChange = { clientSecret = it },
+                label = { Text("Client secret") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = { TextButton(onClick = { showSecret = !showSecret }) { Text(if (showSecret) "Hide" else "Show") } },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    when (val read = credentialsInput(address, clientId, clientSecret)) {
+                        is CredentialsInput.Invalid -> message = read.message
+                        is CredentialsInput.Ok -> scope.launch {
+                            withContext(Dispatchers.IO) { store.save(read.credentials) }
+                            address = read.credentials.hubAddress
+                            savedAddress = read.credentials.hubAddress
+                            closeBoxes()
+                            message = "Saved. Sending your Runs…"
+                            HubSyncSchedule.now(context)
+                            refresh++
+                        }
                     }
+                }) { Text("Save") }
+                if (locked != null) {
+                    OutlinedButton(onClick = { closeBoxes(); message = null; address = locked }) { Text("Cancel") }
+                } else {
+                    OutlinedButton(onClick = { confirmAgain = true }) { Text("Send everything again") }
                 }
-            }) { Text("Save") }
-            OutlinedButton(onClick = { confirmAgain = true }) { Text("Send everything again") }
+            }
         }
     }
 
