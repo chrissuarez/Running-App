@@ -89,8 +89,9 @@ class RunSummaryWireTest {
 
     @Test
     fun `credentials are read from the pasted Cloudflare lines`() {
-        val read = credentialsInput("hub.example.com/", "CF-Access-Client-Id: abc.access\nCF-Access-Client-Secret: s3cret")
-        assertEquals(CredentialsInput.Ok(HubCredentials("https://hub.example.com", "abc.access", "s3cret")), read)
+        val secret = "ab12".repeat(16)
+        val read = credentialsInput("hub.example.com/", "CF-Access-Client-Id: abc.access\nCF-Access-Client-Secret: $secret")
+        assertEquals(CredentialsInput.Ok(HubCredentials("https://hub.example.com", "abc.access", secret)), read)
         assertTrue(credentialsInput("http://hub.example.com", "CF-Access-Client-Id: a\nCF-Access-Client-Secret: b") is CredentialsInput.Invalid)
         assertTrue(credentialsInput("https://hub.example.com", "CF-Access-Client-Id: a") is CredentialsInput.Invalid)
         assertNull((credentialsInput("", "") as? CredentialsInput.Ok))

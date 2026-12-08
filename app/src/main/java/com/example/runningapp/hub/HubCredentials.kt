@@ -44,8 +44,18 @@ fun credentialsInput(address: String, token: String): CredentialsInput {
     if (host.isNullOrEmpty() || "://" in rest) return CredentialsInput.Invalid("That hub address is not valid")
     val id = tokenPart(token, "id") ?: return CredentialsInput.Invalid("The token has no CF-Access-Client-Id line")
     val secret = tokenPart(token, "secret") ?: return CredentialsInput.Invalid("The token has no CF-Access-Client-Secret line")
+    if (!looksLikeClientSecret(secret)) return CredentialsInput.Invalid("The secret looks wrong: check the paste")
     return CredentialsInput.Ok(HubCredentials(hubAddress, id, secret))
 }
+
+/**
+ * A Cloudflare Access service-token client secret is 64 hexadecimal characters. Anything else (a stray
+ * character from the paste, a cut-off copy) cannot sign in, so it is refused before saving or sending.
+ * The pasted text is already split on whitespace by [credentialsInput], so only the shape is checked here.
+ */
+internal fun looksLikeClientSecret(secret: String): Boolean = CLIENT_SECRET_SHAPE.matches(secret)
+
+private val CLIENT_SECRET_SHAPE = Regex("[0-9a-fA-F]{64}")
 
 /** The value after `cf-access-client-<part>` (header, `key=value` or JSON form), or null. */
 private fun tokenPart(text: String, part: String): String? =
