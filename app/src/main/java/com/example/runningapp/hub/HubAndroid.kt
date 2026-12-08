@@ -49,9 +49,27 @@ class PrefsSyncLedger(context: Context) : SyncLedger {
         prefs.edit().putLong(ARCHIVE_ASIDE + name, size).commit()
     }
 
+    override fun retryStreak(): RetryStreak? {
+        val attempts = prefs.getInt(RETRY_ATTEMPTS, 0)
+        val reason = prefs.getString(RETRY_REASON, null)
+        if (attempts <= 0 || reason == null) return null
+        return RetryStreak(attempts, prefs.getLong(RETRY_FIRST, 0L), prefs.getLong(RETRY_LAST, 0L), reason)
+    }
+
+    override fun saveRetryStreak(streak: RetryStreak?) {
+        val edit = prefs.edit()
+        if (streak == null) {
+            RETRY_KEYS.forEach(edit::remove)
+        } else {
+            edit.putInt(RETRY_ATTEMPTS, streak.attempts).putLong(RETRY_FIRST, streak.firstAt).putLong(RETRY_LAST, streak.lastAt).putString(RETRY_REASON, streak.reason)
+        }
+        edit.commit()
+    }
+
     override fun forgetAll(owner: String) {
         val edit = prefs.edit()
         prefs.all.keys.filter { key -> FORGOTTEN.any(key::startsWith) }.forEach(edit::remove)
+        RETRY_KEYS.forEach(edit::remove)
         edit.putString(OWNER, owner).commit()
     }
 
@@ -78,6 +96,11 @@ class PrefsSyncLedger(context: Context) : SyncLedger {
         const val ARCHIVE_ACK = "archive-ack:"
         const val ARCHIVE_ASIDE = "archive-aside:"
         val FORGOTTEN = listOf(ACK, ASIDE, DETAIL_ACK, DETAIL_ASIDE, ARCHIVE_ACK, ARCHIVE_ASIDE)
+        const val RETRY_ATTEMPTS = "retry_attempts"
+        const val RETRY_FIRST = "retry_first_at"
+        const val RETRY_LAST = "retry_last_at"
+        const val RETRY_REASON = "retry_reason"
+        val RETRY_KEYS = listOf(RETRY_ATTEMPTS, RETRY_FIRST, RETRY_LAST, RETRY_REASON)
         const val OWNER = "owner"
         const val PROBLEM = "problem"
         const val PROBLEM_WITH = "problem_with"

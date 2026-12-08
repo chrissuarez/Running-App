@@ -35,7 +35,10 @@ class InMemoryLedger : SyncLedger {
     override fun acknowledgeArchive(name: String, size: Long) { archiveAcks[name] = size }
     override fun archiveSetAside() = archiveAside.toMap()
     override fun putArchiveAside(name: String, size: Long) { archiveAside[name] = size }
-    override fun forgetAll(owner: String) { acks.clear(); aside.clear(); detailAcks.clear(); detailAside.clear(); archiveAcks.clear(); archiveAside.clear(); ownerAddress = owner }
+    var streak: RetryStreak? = null
+    override fun retryStreak() = streak
+    override fun saveRetryStreak(streak: RetryStreak?) { this.streak = streak }
+    override fun forgetAll(owner: String) { streak = null; acks.clear(); aside.clear(); detailAcks.clear(); detailAside.clear(); archiveAcks.clear(); archiveAside.clear(); ownerAddress = owner }
     override fun owner() = ownerAddress
     override fun problem() = lastProblem
     override fun saveProblem(problem: String?, with: String) { lastProblem = problem?.let { it to with } }
@@ -78,7 +81,10 @@ class HubSyncTest {
         RunnerSession(startTime = 1_700_000_000_000L + n * 86_400_000L, endTime = 1_700_000_000_000L + n * 86_400_000L + 1_800_000L,
             runId = "00000000-0000-4000-8000-%012d".format(n), lastChanged = lastChanged)
 
-    private fun sync(batch: Int = 200) = HubSync({ saved }, { runs.toList() }, ledger, hub, batch)
+    private var clock = 1_796_634_000_000L // 7 Dec 2026, 09:00 UTC
+    private val hour = 3_600_000L
+
+    private fun sync(batch: Int = 200) = HubSync({ saved }, { runs.toList() }, ledger, hub, batch, now = { clock }, zone = ZoneOffset.UTC)
 
     @Test
     fun `every Run is pushed in batches and acknowledged, then all is backed up`() = runTest {
@@ -214,5 +220,72 @@ class HubSyncTest {
         hub.failWith = IOException("offline")
         assertEquals(SyncRun.RetryLater, sync().run())
         assertNull(ledger.lastProblem)
+    }
+
+    @Test
+    fun `failed attempts are counted, and the hint shows after three and a day`() = runTest {
+        runs = mutableListOf(run(1).toHubRecord(ZoneOffset.UTC))
+        val sync = sync()
+        hub.next = { HttpReply(500, null, "") }
+        repeat(3) { assertEquals(SyncRun.RetryLater, sync.run()); clock += 12 * hour }
+        assertEquals(RetryStreak(3, 1_796_634_000_000L, 1_796_634_000_000L + 24 * hour, "hub error 500"), ledger.streak)
+        assertEquals("1 Run waiting\nThe hub isn't accepting backups \u2014 last tried today 09:00: hub error 500", syncStatusText(sync.status()))
+    }
+
+    @Test
+    fun `three failures inside a day show no hint, and a failure never pauses sync`() = runTest {
+        runs = mutableListOf(run(1).toHubRecord(ZoneOffset.UTC))
+        val sync = sync()
+        hub.next = { HttpReply(503, null, "") }
+        repeat(3) { sync.run(); clock += hour }
+        assertEquals("1 Run waiting", syncStatusText(sync.status()))
+        assertNull(ledger.lastProblem)
+        hub.next = null
+        assertEquals(SyncRun.Done, sync.run()) // the very next attempt still sends
+    }
+
+    @Test
+    fun `no connection is remembered as the reason`() = runTest {
+        runs = mutableListOf(run(1).toHubRecord(ZoneOffset.UTC))
+        hub.failWith = IOException("offline")
+        sync().run()
+        assertEquals("no connection", ledger.streak!!.reason)
+    }
+
+    @Test
+    fun `an acknowledged Run clears the streak and the hint`() = runTest {
+        runs = mutableListOf(run(1).toHubRecord(ZoneOffset.UTC))
+        val sync = sync()
+        hub.next = { HttpReply(500, null, "") }
+        repeat(3) { sync.run(); clock += 12 * hour }
+        assertTrue(syncStatusText(sync.status()).contains("isn't accepting"))
+        hub.next = null
+        assertEquals(SyncRun.Done, sync.run())
+        assertNull(ledger.streak)
+        assertEquals("All backed up \u2713", syncStatusText(sync.status()))
+    }
+
+    @Test
+    fun `an attempt that backed up some Runs before failing starts no streak`() = runTest {
+        runs = (1..3).map { run(it).toHubRecord(ZoneOffset.UTC) }.toMutableList()
+        val sync = sync(batch = 1)
+        var calls = 0
+        val failing: (String) -> HttpReply = { HttpReply(500, null, "") }
+        hub.next = { body -> if (++calls == 1) { hub.next = null; hub.push(creds, body).also { hub.next = failing } } else failing(body) }
+        // the first batch is acknowledged, the second fails
+        assertEquals(SyncRun.RetryLater, sync.run())
+        assertNull(ledger.streak)
+    }
+
+    @Test
+    fun `a streak belongs to one hub address`() = runTest {
+        runs = mutableListOf(run(1).toHubRecord(ZoneOffset.UTC))
+        val sync = sync()
+        hub.next = { HttpReply(500, null, "") }
+        repeat(3) { sync.run(); clock += 12 * hour }
+        saved = creds.copy(hubAddress = "https://other.example.com")
+        hub.next = null
+        sync.run()
+        assertNull(ledger.streak)
     }
 }

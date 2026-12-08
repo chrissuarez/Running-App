@@ -37,6 +37,7 @@ class HubSyncDetailTest {
     private fun sync(deadline: Long = 60_000) = HubSync(
         { saved }, { runs.toList() }, ledger, summaries, 200,
         DetailSync(source, RunDetailUploader(detailHub, wholeFileLimit = 4), deadline),
+        now = { 1_796_634_000_000L }, zone = ZoneOffset.UTC,
     )
 
     private fun give(vararg n: Int) { n.forEach { payloads[id(it)] = ByteArray(3) { b -> (it + b).toByte() } } }
@@ -205,5 +206,47 @@ class HubSyncDetailTest {
         val plain = HubSync({ saved }, { runs.toList() }, ledger, summaries)
         assertEquals(SyncRun.Done, plain.run())
         assertEquals(SyncStatus(0, null, 0), plain.status())
+    }
+
+    @Test
+    fun `a hub that answers 500 to every detail upload keeps its reason, and the summaries still count as progress`() = runBlocking {
+        runs = mutableListOf(run(1)); give(1)
+        detailHub.script = { _, _ -> HttpReply(500, "text/plain", "boom") }
+        val sync = sync()
+        assertEquals(SyncRun.RetryLater, sync.run())
+        // the summary was acknowledged this attempt, so it was progress
+        assertNull(ledger.streak)
+        assertEquals(SyncRun.RetryLater, sync.run())
+        assertEquals(RetryStreak(1, 1_796_634_000_000L, 1_796_634_000_000L, "hub error 500"), ledger.streak)
+        assertEquals(SyncRun.RetryLater, sync.run())
+        assertEquals(2, ledger.streak!!.attempts)
+    }
+
+    @Test
+    fun `no signal during a detail upload is remembered as no connection`() = runBlocking {
+        runs = mutableListOf(run(1)); give(1)
+        detailHub.script = { _, _ -> throw IOException("no signal") }
+        sync().run() // the summary goes up (progress), the detail file does not
+        sync().run()
+        assertEquals("no connection", ledger.streak!!.reason)
+    }
+
+    @Test
+    fun `a detail file the hub stores clears the streak`() = runBlocking {
+        runs = mutableListOf(run(1)); give(1)
+        detailHub.script = { _, _ -> HttpReply(500, null, "") }
+        repeat(3) { sync().run() } // the first attempt backs up the summary, the next two only fail
+        assertEquals(2, ledger.streak!!.attempts)
+        detailHub.script = { _, _ -> null }
+        assertEquals(SyncRun.Done, sync().run())
+        assertNull(ledger.streak)
+    }
+
+    @Test
+    fun `running out of time adds nothing to the streak`() = runBlocking {
+        runs = mutableListOf(run(1), run(2)); give(1, 2)
+        onOpen = { Thread.sleep(300) }
+        assertEquals(SyncRun.RetryLater, sync(deadline = 200).run())
+        assertNull(ledger.streak)
     }
 }

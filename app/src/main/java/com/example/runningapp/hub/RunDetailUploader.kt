@@ -34,6 +34,9 @@ class RunDetailUploader(
 ) {
     private val chunked = ChunkedUploader(transport, callDeadlineMillis, wholeFileLimit)
 
+    /** Why the last request ended in "try again later", for the hub-failing hint. */
+    val lastRetryReason: String? get() = chunked.lastRetryReason
+
     /** [stopAt] is a [System.nanoTime] after which no request is begun and a running one is dropped. */
     suspend fun upload(hub: HubCredentials, runId: String, payload: DetailPayload, stopAt: Long): DetailOutcome {
         if (payload.size <= 0) return DetailOutcome.Refused

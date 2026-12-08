@@ -38,6 +38,11 @@ class ChunkedUploader(
     /** The biggest chunk this app will hold in memory: a hub chunk size above it is not trusted. */
     private val chunkLimit: Int = DETAIL_CHUNK_BYTES,
 ) {
+    /** Why the last request ended in "try again later" ("hub error 502", "no connection"), or null when it did not or the time was up first. */
+    @Volatile
+    var lastRetryReason: String? = null
+        private set
+
     /** [startBody] names the file (its Run or month), size and checksum; [stopAt] is a [System.nanoTime]. */
     suspend fun upload(hub: HubCredentials, startBody: String, payload: DetailPayload, stopAt: Long): DetailOutcome {
         repeat(MAX_STARTS) {
@@ -88,6 +93,7 @@ class ChunkedUploader(
 
     /** One request, read by [readDetailReply], dropped when its time is up. A network error is [DetailReply.RetryLater]. */
     internal suspend fun call(kind: DetailCall, stopAt: Long, request: () -> HttpReply): DetailReply {
+        lastRetryReason = null
         val left = TimeUnit.NANOSECONDS.toMillis(stopAt - System.nanoTime())
         if (left <= 0) return DetailReply.RetryLater
         val limit = minOf(left, callDeadlineMillis)
@@ -120,8 +126,8 @@ class ChunkedUploader(
                 pending.cancel(true)
                 withContext(NonCancellable + Dispatchers.IO) { finished.await(ABORT_GRACE_MILLIS, TimeUnit.MILLISECONDS) }
             }
-        } ?: return DetailReply.RetryLater
-        return readDetailReply(kind, reply)
+        } ?: run { lastRetryReason = NO_CONNECTION; return DetailReply.RetryLater }
+        return readDetailReply(kind, reply).also { if (it == DetailReply.RetryLater) lastRetryReason = retryReasonFor(reply.status) }
     }
 
     private companion object {
