@@ -1,6 +1,7 @@
 package com.example.runningapp.hub
 
 import com.example.runningapp.data.RunnerSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -247,6 +248,22 @@ class HubSyncDetailTest {
         runs = mutableListOf(run(1), run(2)); give(1, 2)
         onOpen = { Thread.sleep(300) }
         assertEquals(SyncRun.RetryLater, sync(deadline = 200).run())
+        assertNull(ledger.streak)
+    }
+
+    @Test
+    fun `an attempt that is cancelled after something was acknowledged leaves no streak`() = runBlocking {
+        runs = mutableListOf(run(1)); give(1)
+        ledger.ownerAddress = creds.hubAddress // the hub is the one the streak belongs to, so it is not forgotten
+        ledger.streak = RetryStreak(4, 1_796_634_000_000L - 30 * 3_600_000L, 1_796_634_000_000L - 3_600_000L, "hub error 500")
+        onOpen = { throw CancellationException("network gone") }
+        try {
+            sync().run()
+            org.junit.Assert.fail("the cancellation should reach the caller")
+        } catch (e: CancellationException) {
+            // expected: it is rethrown
+        }
+        assertEquals(1, ledger.acks.size) // the summary was acknowledged before the cancel
         assertNull(ledger.streak)
     }
 }
