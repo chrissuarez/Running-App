@@ -23,6 +23,7 @@ class HubSyncArchiveTest {
     private var latestThrows = false
     private var unfinished = false
     private var openThrows = false
+    private var noRoom = false
     private var onOpen: () -> Unit = {}
 
     private val source = object : ArchiveSource {
@@ -31,6 +32,7 @@ class HubSyncArchiveTest {
         override fun done(file: ArchiveFile) { done += file.name }
         override suspend fun open(file: ArchiveFile, stopAt: Long): DetailPayload? {
             if (unfinished) throw StagingUnfinished()
+            if (noRoom) throw NotEnoughStorage()
             onOpen()
             if (openThrows) throw SecurityException("grant revoked")
             return bytes[file.name]?.let { BytesPayload(it).also(opened::add) }
@@ -184,5 +186,66 @@ class HubSyncArchiveTest {
     fun `without an Archive source the sync is unchanged`() = runBlocking {
         val plain = HubSync({ saved }, { emptyList() }, ledger, summaries)
         assertEquals(SyncRun.Done, plain.run())
+    }
+    private val older = "running-app-archive-2026-11-30-071200.zip"
+    private fun oneRun() = listOf(RunnerSession(startTime = 1_700_000_000_000L, endTime = 1_700_001_800_000L, runId = "00000000-0000-4000-8000-000000000001", lastChanged = 1_000L).toHubRecord(java.time.ZoneOffset.UTC))
+
+    @Test
+    fun `an Archive waiting shows on the line, even with no Run waiting`() = runBlocking {
+        assertEquals("Archive waiting", syncStatusText(sync().status()))
+        runs = oneRun()
+        assertEquals("1 Run and the Archive waiting", syncStatusText(sync().status()))
+    }
+
+    @Test
+    fun `an acknowledged Archive is backed up, and a newer one waits again`() = runBlocking {
+        val sync = sync()
+        sync.run()
+        assertEquals("All backed up ✓", syncStatusText(sync.status()))
+        newest = ArchiveFile("running-app-archive-2026-12-31-080000.zip", "2026-12")
+        assertEquals("Archive waiting", syncStatusText(sync.status()))
+    }
+
+    @Test
+    fun `no backup folder, or one that cannot be read, adds nothing to the line`() = runBlocking {
+        newest = null
+        assertEquals("All backed up ✓", syncStatusText(sync().status()))
+        newest = ArchiveFile(older, "2026-11"); latestThrows = true
+        assertEquals("All backed up ✓", syncStatusText(sync().status()))
+        val plain = HubSync({ saved }, { emptyList() }, ledger, summaries)
+        assertEquals("All backed up ✓", syncStatusText(plain.status()))
+    }
+
+    @Test
+    fun `an Archive the hub refused shows like a refused Run`() = runBlocking {
+        val sync = sync()
+        archiveHub.script = { _, _ -> HttpReply(413, "application/json", """{"error":"too_large"}""") }
+        sync.run()
+        assertEquals("The hub refused the Archive", syncStatusText(sync.status()))
+        runs = oneRun()
+        assertEquals("1 Run waiting · The hub refused the Archive", syncStatusText(sync.status()))
+    }
+
+    @Test
+    fun `a phone too full to copy the Archive says so, until a copy works`() = runBlocking {
+        val sync = sync()
+        noRoom = true
+        assertEquals(SyncRun.Done, sync.run())
+        assertTrue(archiveHub.calls.isEmpty())
+        assertNull(ledger.streak)
+        assertEquals("Not enough storage to back up the Archive", syncStatusText(sync.status()))
+        newest = ArchiveFile("running-app-archive-2026-12-31-080000.zip", "2026-12"); bytes[newest!!.name] = byteArrayOf(1)
+        assertEquals("a newer Archive has not been tried yet", "Archive waiting", syncStatusText(sync.status()))
+        newest = ArchiveFile(older, "2026-11")
+        noRoom = false
+        assertEquals(SyncRun.Done, sync.run())
+        assertNull(ledger.archiveNoStorage)
+        assertEquals("All backed up ✓", syncStatusText(sync.status()))
+    }
+
+    @Test
+    fun `with no hub set up a waiting Archive follows the problem`() = runBlocking {
+        saved = null
+        assertEquals("Hub backup off: add the hub below · Archive waiting", syncStatusText(sync().status()))
     }
 }

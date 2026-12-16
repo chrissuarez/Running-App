@@ -35,6 +35,9 @@ class InMemoryLedger : SyncLedger {
     override fun acknowledgeArchive(name: String, size: Long) { archiveAcks[name] = size }
     override fun archiveSetAside() = archiveAside.toMap()
     override fun putArchiveAside(name: String, size: Long) { archiveAside[name] = size }
+    var archiveNoStorage: String? = null
+    override fun archiveShortOfStorage() = archiveNoStorage
+    override fun saveArchiveShortOfStorage(name: String?) { archiveNoStorage = name }
     var streak: RetryStreak? = null
     override fun retryStreak() = streak
     override fun saveRetryStreak(streak: RetryStreak?) { this.streak = streak }

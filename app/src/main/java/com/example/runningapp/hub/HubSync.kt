@@ -48,6 +48,10 @@ interface SyncLedger {
     fun archiveSetAside(): Map<String, Long>
     fun putArchiveAside(name: String, size: Long)
 
+    /** The Archive whose copy last failed for want of free space (#594), or null. Not hub-bound: [forgetAll] keeps it. */
+    fun archiveShortOfStorage(): String?
+    fun saveArchiveShortOfStorage(name: String?)
+
     /** The run of failed attempts ("try again later", no progress) so far, or null. Not a secret. */
     fun retryStreak(): RetryStreak?
     fun saveRetryStreak(streak: RetryStreak?)
@@ -92,8 +96,17 @@ enum class SyncRun { Done, NotSetUp, SignInFailed, HubTooOld, Refused, RetryLate
 /** Why sending is stopped, as the indicator says it. */
 enum class SyncProblem { NotSetUp, SignInFailed, HubTooOld, Refused }
 
-/** What the indicator shows: Runs waiting, what stops sending if anything, and Runs the hub refused. */
-data class SyncStatus(val waiting: Int, val problem: SyncProblem?, val setAside: Int, val hint: String? = null)
+/** Where the newest Archive in the backup folder stands, when the hub does not hold it yet (#593). */
+enum class ArchiveState { Waiting, Refused, NoStorage }
+
+/** What the indicator shows: Runs waiting, what stops sending if anything, Runs the hub refused, and the newest Archive unless it is backed up. */
+data class SyncStatus(
+    val waiting: Int,
+    val problem: SyncProblem?,
+    val setAside: Int,
+    val hint: String? = null,
+    val archive: ArchiveState? = null,
+)
 
 /**
  * The Running app's push of Run summaries to the Home hub (#564), the Gym app's sync client cut to one
@@ -283,11 +296,15 @@ class HubSync(
         if (System.nanoTime() >= stopAt) return SyncRun.RetryLater
         val outcome = try {
             val payload = sync.source.open(file, stopAt)
+            if (payload != null && ledger.archiveShortOfStorage() != null) ledger.saveArchiveShortOfStorage(null)
             if (payload == null) null else payload.use { size = it.size; sync.uploader.upload(hub, file.month, it, stopAt) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: StagingUnfinished) {
             return SyncRun.RetryLater // the copy so far is kept; the next attempt carries on
+        } catch (e: NotEnoughStorage) {
+            ledger.saveArchiveShortOfStorage(file.name) // the backup line says so (#594); tried again next time
+            return SyncRun.Done
         } catch (e: Exception) {
             DetailOutcome.RunFailed
         }
@@ -356,11 +373,33 @@ class HubSync(
         fun HubRecord.detailRefused() = details != null && !deleted && detailAside[id.lowercase()] == lastChanged && detailAcked[id.lowercase()] != lastChanged
         val setAside = all.count { it.summaryRefused() || it.detailRefused() }
         val waiting = all.count { it.summaryWaiting() || it.detailWaiting() }
-        val hub = saved ?: return SyncStatus(waiting, SyncProblem.NotSetUp, setAside)
+        val archive = archiveState()
+        val hub = saved ?: return SyncStatus(waiting, SyncProblem.NotSetUp, setAside, archive = archive)
         val hint = failingHint(ledger.retryStreak(), now(), zone)
-        val (name, with) = ledger.problem() ?: return SyncStatus(waiting, null, setAside, hint)
+        val (name, with) = ledger.problem() ?: return SyncStatus(waiting, null, setAside, hint, archive)
         val problem = SyncProblem.entries.firstOrNull { it.name == name }?.takeIf { with == fingerprint(hub) }
-        return SyncStatus(waiting, problem, setAside, hint.takeIf { problem == null })
+        return SyncStatus(waiting, problem, setAside, hint.takeIf { problem == null }, archive)
+    }
+
+    /**
+     * The newest Archive in the backup folder, unless the hub stored it (#593): refused, short of storage to copy
+     * (#594), or else waiting. Nothing when Archives are not sent, no folder is chosen, or the folder cannot be read.
+     */
+    private suspend fun archiveState(): ArchiveState? {
+        val sync = archives ?: return null
+        val latest = try {
+            sync.source.latest()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        return when (latest.name) {
+            in ledger.archiveAcked() -> null
+            in ledger.archiveSetAside() -> ArchiveState.Refused
+            ledger.archiveShortOfStorage() -> ArchiveState.NoStorage
+            else -> ArchiveState.Waiting
+        }
     }
 
     private suspend fun ownedBy(hub: HubCredentials) = ledgerLock.withLock {
@@ -401,13 +440,24 @@ class HubSync(
 }
 
 /**
- * The indicator's line: "All backed up ✓" when nothing waits, else "N Runs waiting"; Runs the hub refused
- * follow, and a problem leads. When the hub keeps failing ([failingHint]) its hint closes the text on a line of its own.
+ * The indicator's line: "All backed up ✓" when nothing waits, else "N Runs waiting" (with "and the Archive" when
+ * the newest Archive waits too, #593); Runs the hub refused follow, then an Archive the hub refused or one the
+ * phone has no room to copy (#594), and a problem leads. When the hub keeps failing ([failingHint]) its hint closes
+ * the text on a line of its own.
  */
 fun syncStatusText(status: SyncStatus): String {
-    val waiting = status.waiting.takeIf { it > 0 }?.let { "$it ${if (it == 1) "Run" else "Runs"} waiting" }
+    val runs = status.waiting.takeIf { it > 0 }?.let { "$it ${if (it == 1) "Run" else "Runs"}" }
+    val waiting = when {
+        status.archive == ArchiveState.Waiting -> if (runs == null) "Archive waiting" else "$runs and the Archive waiting"
+        else -> runs?.let { "$it waiting" }
+    }
     val refused = status.setAside.takeIf { it > 0 }?.let { "$it ${if (it == 1) "Run" else "Runs"} the hub refused" }
-    val details = listOfNotNull(waiting, refused).joinToString(" · ").ifEmpty { null }
+    val archive = when (status.archive) {
+        ArchiveState.Refused -> "The hub refused the Archive"
+        ArchiveState.NoStorage -> "Not enough storage to back up the Archive"
+        ArchiveState.Waiting, null -> null
+    }
+    val details = listOfNotNull(waiting, refused, archive).joinToString(" · ").ifEmpty { null }
     val problem = when (status.problem) {
         null -> return listOfNotNull(details ?: "All backed up ✓".takeIf { status.hint == null }, status.hint).joinToString("\n")
         SyncProblem.NotSetUp -> "Hub backup off: add the hub below"
