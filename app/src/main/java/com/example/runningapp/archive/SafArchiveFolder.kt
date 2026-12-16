@@ -46,6 +46,11 @@ class SafArchiveFolder(context: Context, private val treeUri: Uri) : ArchiveFold
         documentUri(fileName)?.let { resolver.openInputStream(it) ?: throw IOException("Could not open $fileName for reading") }
     }
 
+    /** The file's size as the folder reports it, for the free-space check before the copy (#594). */
+    override suspend fun size(fileName: String): Long? = withContext(Dispatchers.IO) {
+        children().firstOrNull { it.name == fileName }?.size
+    }
+
     override suspend fun write(fileName: String, contents: suspend (OutputStream) -> Unit) {
         withContext(Dispatchers.IO) {
             // A provider handed a name it already holds invents a second one — "…(1).zip" — so the
@@ -111,12 +116,13 @@ class SafArchiveFolder(context: Context, private val treeUri: Uri) : ArchiveFold
         children().firstOrNull { it.name == fileName }
             ?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it.documentId) }
 
-    private data class Child(val name: String, val documentId: String)
+    private data class Child(val name: String, val documentId: String, val size: Long?)
 
     private fun children(): List<Child> {
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_SIZE
         )
         val cursor = try {
             resolver.query(childrenUri, projection, null, null, null)
@@ -128,7 +134,8 @@ class SafArchiveFolder(context: Context, private val treeUri: Uri) : ArchiveFold
             buildList {
                 while (it.moveToNext()) {
                     val name = it.getString(1) ?: continue
-                    add(Child(name = name, documentId = it.getString(0)))
+                    val size = if (it.isNull(2)) null else it.getLong(2)
+                    add(Child(name = name, documentId = it.getString(0), size = size))
                 }
             }
         }

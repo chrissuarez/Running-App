@@ -49,6 +49,12 @@ class PrefsSyncLedger(context: Context) : SyncLedger {
         prefs.edit().putLong(ARCHIVE_ASIDE + name, size).commit()
     }
 
+    override fun archiveShortOfStorage(): String? = prefs.getString(ARCHIVE_NO_STORAGE, null)
+
+    override fun saveArchiveShortOfStorage(name: String?) {
+        prefs.edit().putString(ARCHIVE_NO_STORAGE, name).commit()
+    }
+
     override fun retryStreak(): RetryStreak? {
         val attempts = prefs.getInt(RETRY_ATTEMPTS, 0)
         val reason = prefs.getString(RETRY_REASON, null)
@@ -95,6 +101,7 @@ class PrefsSyncLedger(context: Context) : SyncLedger {
         const val DETAIL_ASIDE = "detail-aside:"
         const val ARCHIVE_ACK = "archive-ack:"
         const val ARCHIVE_ASIDE = "archive-aside:"
+        const val ARCHIVE_NO_STORAGE = "archive_no_storage"
         val FORGOTTEN = listOf(ACK, ASIDE, DETAIL_ACK, DETAIL_ASIDE, ARCHIVE_ACK, ARCHIVE_ASIDE)
         const val RETRY_ATTEMPTS = "retry_attempts"
         const val RETRY_FIRST = "retry_first_at"

@@ -31,12 +31,18 @@ interface ArchiveSource {
 /** Getting the Archive ready took longer than the sync had: what was done is kept, the sync tries again later. */
 class StagingUnfinished : java.io.IOException("The Archive could not be copied in time")
 
+/** The phone has too little free space to copy the Archive before it is sent (#594): the backup line says so. */
+class NotEnoughStorage(cause: Throwable? = null) : java.io.IOException("Not enough storage to copy the Archive", cause)
+
 /** The runner's backup folder, read-only. */
 interface ArchiveReader {
     suspend fun list(): List<String>
 
     /** The file's bytes, or null when it is not there. */
     suspend fun read(fileName: String): InputStream?
+
+    /** The file's size in bytes, or null when the folder does not say (or the file is not there). */
+    suspend fun size(fileName: String): Long? = null
 }
 
 /**
@@ -48,11 +54,16 @@ interface ArchiveReader {
  * time during the upload finds it whole at the next one, and one that runs out during the copy carries on
  * from the bytes already copied, so a slow folder still gets there. Only one sync runs at a time, so any
  * other file in [directory] is a leftover (an older Archive, a process that died) and goes first.
+ *
+ * Before copying, the space left in [directory] ([freeSpace]) is checked against what the copy still needs,
+ * when the folder gives the Archive's size; too little, or a write that runs out of space, throws
+ * [NotEnoughStorage] (#594). A copy cut short by a full phone is deleted, to give the space back.
  */
 class FolderArchiveSource(
     private val folder: suspend () -> ArchiveReader?,
     private val directory: File,
     private val pastDeadline: (Long) -> Boolean = { System.nanoTime() >= it },
+    private val freeSpace: (File) -> Long = File::getUsableSpace,
 ) : ArchiveSource {
     override suspend fun latest(): ArchiveFile? {
         val reader = folder() ?: return null
@@ -68,6 +79,9 @@ class FolderArchiveSource(
             val part = File(directory, file.name + ".part")
             directory.listFiles()?.filter { it != whole && it != part }?.forEach { it.delete() }
             if (!whole.exists()) {
+                val total = reader.size(file.name)
+                val copied = if (part.exists()) part.length() else 0L
+                if (total != null && freeSpace(directory) < total - copied) throw NotEnoughStorage()
                 if (!stage(reader, file.name, part, stopAt)) return@withContext null
                 if (!part.renameTo(whole)) {
                     part.delete()
@@ -124,10 +138,17 @@ class FolderArchiveSource(
                 throw e
             } catch (e: Throwable) {
                 part.delete()
+                if (outOfSpace(e)) throw NotEnoughStorage(e)
                 throw e
             }
         }
     }
+
+    /** A write refused because the phone is full: Android says ENOSPC, the JVM "No space left on device". */
+    private fun outOfSpace(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.take(5).any { cause ->
+            cause.message.orEmpty().let { "ENOSPC" in it || "No space left" in it }
+        }
 
     private fun skipped(source: java.io.InputStream, count: Long): Boolean {
         var left = count
